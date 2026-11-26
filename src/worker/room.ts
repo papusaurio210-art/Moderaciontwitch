@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { Env } from './index';
-import type { Item, MediaFile, Operation, Role, RoomState, ServerMessage, VideoItem } from '../shared/model';
+import type { DrawingItem, Item, MediaFile, Operation, Role, RoomState, ServerMessage, VideoItem } from '../shared/model';
 import { applyOperation, defaultTextStyle, shapeDefaults, videoPosition } from '../shared/model';
 import { alignItems, selectionBounds, moveItems, historyEntry, historyOperation, trimHistory, type EditHistory } from '../shared/editing';
 import { mediaUsage } from '../shared/library';
@@ -8,6 +8,7 @@ import { copyItems, pasteItems } from '../shared/clipboard';
 import { controlTimer } from '../shared/timers';
 import { initialMediaSize } from '../shared/canvas-geometry';
 import { sha256 } from '../shared/keys';
+import { maxDrawingBytes, maxDrawingLayers, shapeFromDrag } from '../shared/drawing';
 import { bearer, HttpError, json, smallJson } from './http';
 import { clientMessage, mediaMime, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, MAX_ROOM_BYTES } from './validation';
 
@@ -90,8 +91,23 @@ export class Room extends DurableObject<Env> {
     this.send(ws, { t: 'history', undo: history.undo.length, redo: history.redo.length });
   }
   private commit(op: Operation, requestId?: string, ws?: WebSocket, restoredHistory?: EditHistory, extra?: () => void) {
-    const next = applyOperation(this.state!, op, this.state!.rev + 1);
-    const entry = ws && !restoredHistory ? historyEntry(this.state!.items, next.items, this.state!.stage, next.stage) : null;
+    const current = this.state!;
+    const next = applyOperation(current, op, current.rev + 1);
+    if ((op.t === 'drawing.stroke' && !op.remove) || (op.t === 'item.upsert' && op.item.type === 'drawing')
+      || (op.t === 'items.change' && op.upserts.some(item => item.type === 'drawing'))) {
+      const drawings = next.items.filter(item => item.type === 'drawing');
+      if (drawings.length > maxDrawingLayers || new TextEncoder().encode(JSON.stringify(drawings)).byteLength > maxDrawingBytes) {
+        throw new HttpError(409, 'El estudio alcanzó el límite de dibujos. Elimina una capa de dibujo para liberar espacio.');
+      }
+    }
+    const firstStroke = op.t === 'item.upsert' && op.item.type === 'drawing' && !current.items.some(item => item.id === op.item.id)
+      ? op.item.strokes[0] : undefined;
+    const drawingStroke = op.t === 'drawing.stroke' ? op
+      : firstStroke && op.t === 'item.upsert' ? { t: 'drawing.stroke' as const, id: op.item.id, stroke: firstStroke } : undefined;
+    const entry = ws && !restoredHistory
+      ? drawingStroke ? { before: [], after: [], drawingStroke }
+        : historyEntry(current.items, next.items, current.stage, next.stage)
+      : null;
     // State and undo history are durable together, including DO hibernation.
     this.ctx.storage.transactionSync(() => {
       this.ctx.storage.sql.exec('UPDATE room SET state=? WHERE id=1', JSON.stringify(next));
@@ -245,6 +261,36 @@ export class Room extends DurableObject<Env> {
         if (state.items.length >= 500) throw new HttpError(409, 'Límite de 500 elementos alcanzado.');
         commit({ t: 'item.upsert', item: { id: crypto.randomUUID(), type: 'shape', shape: msg.shape,
           x: msg.x, y: msg.y, rot: 0, opacity: 1, visible: true, locked: false, ...shapeDefaults[msg.shape] } }, msg.requestId);
+      } else if (msg.t === 'shape.draw') {
+        if (state.items.length >= 500) throw new HttpError(409, 'Límite de 500 elementos alcanzado.');
+        const { x, y, w, h } = state.stage;
+        if ([msg.start, msg.end].some(([px, py]) => px < x || px > x + w || py < y || py > y + h)) {
+          throw new HttpError(400, 'Dibuja la figura dentro del escenario.');
+        }
+        const geometry = shapeFromDrag(msg.shape, msg.start, msg.end, msg);
+        if (!geometry) throw new HttpError(400, 'Arrastra el puntero para dibujar una figura.');
+        commit({ t: 'item.upsert', item: { id: crypto.randomUUID(), type: 'shape', shape: msg.shape,
+          name: shapeDefaults[msg.shape].name, visible: true, locked: false, ...geometry } }, msg.requestId);
+      } else if (msg.t === 'drawing.add' || msg.t === 'drawing.stroke') {
+        const { stage, rev } = state;
+        const item = msg.t === 'drawing.stroke' ? state.items.find(item => item.id === msg.id) : null;
+        if (msg.t === 'drawing.stroke' && item?.type !== 'drawing') throw new HttpError(404, 'La capa de dibujo ya no existe.');
+        if (item?.locked || item?.visible === false) throw new HttpError(409, 'Muestra y desbloquea la capa para dibujar.');
+        const width = item?.type === 'drawing' ? item.sourceWidth : stage.w;
+        const height = item?.type === 'drawing' ? item.sourceHeight : stage.h;
+        if (msg.stroke?.points.some(([x, y]) => x > width || y > height)) throw new HttpError(400, 'El trazo supera los límites de la capa.');
+        if (msg.t === 'drawing.stroke') {
+          commit({ t: 'drawing.stroke', id: msg.id, stroke: { ...msg.stroke, rev: rev + 1 } }, msg.requestId);
+        } else {
+          if (state.items.length >= 500) throw new HttpError(409, 'Límite de 500 elementos alcanzado.');
+          if (msg.stroke?.brush === 'eraser') throw new HttpError(400, 'Selecciona una capa de dibujo para usar el borrador.');
+          let name = 'Dibujo';
+          for (let index = 2; state.items.some(item => item.name === name); index++) name = `Dibujo ${index}`;
+          const layer: DrawingItem = { ...stage, id: crypto.randomUUID(), type: 'drawing', name,
+            rot: 0, opacity: 1, visible: true, locked: false, sourceWidth: width, sourceHeight: height,
+            strokes: msg.stroke ? [{ ...msg.stroke, rev: rev + 1 }] : [] };
+          commit({ t: 'item.upsert', item: layer }, msg.requestId);
+        }
       } else if (msg.t === 'timer.add') {
         if (state.items.length >= 500) throw new HttpError(409, 'Límite de 500 elementos alcanzado.');
         commit({ t: 'item.upsert', item: { id: crypto.randomUUID(), type: 'timer', kind: msg.kind,

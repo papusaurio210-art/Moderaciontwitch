@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { ArrowRight, Circle, Film, Hourglass, Image as ImageIcon, Minus, Radio, Square, Timer, Triangle, Type } from 'lucide-react';
+import { ArrowRight, Brush, Circle, Film, Hourglass, Image as ImageIcon, Minus, Radio, Square, Timer, Triangle, Type } from 'lucide-react';
 import { mediaUrl, videoPosition, type BaseItem, type Item, type MediaFile, type VideoItem } from '../shared/model';
+import type { DrawingStroke } from '../shared/drawing';
+import { DrawingContent } from './DrawingContent';
 import { ShapeContent } from './ShapeContent';
 import { TextContent } from './TextContent';
 import { TimerContent } from './TimerContent';
@@ -8,7 +10,7 @@ import { TimerContent } from './TimerContent';
 export function ItemIcon({ item, size = 14 }: { item: Item; size?: number }) {
   const Icon = item.type === 'shape' ? { rect: Square, ellipse: Circle, line: Minus, arrow: ArrowRight }[item.shape]
     : item.type === 'timer' ? item.kind === 'countdown' ? Hourglass : Timer
-    : item.type === 'text' ? Type : item.type === 'video' ? Film : ImageIcon;
+    : item.type === 'drawing' ? Brush : item.type === 'text' ? Type : item.type === 'video' ? Film : ImageIcon;
   return <Icon size={size} />;
 }
 
@@ -49,9 +51,10 @@ function VideoContent({ src, item, editor, active, serverOffset }: { src: string
     playsInline preload="auto" style={{ objectFit: item.fit }} onError={() => setError('Formato de vídeo no compatible. Usa MP4 H.264 o WebM VP8/VP9.')} />
     {error && editor && <span className="media-error" role="alert">{error}</span>}</>;
 }
-export function ItemContent({ roomId, item, media, editor = false, active = true, serverOffset = 0 }: {
-  roomId: string; item: Item; media?: MediaFile; editor?: boolean; active?: boolean; serverOffset?: number;
+export function ItemContent({ roomId, item, media, editor = false, active = true, serverOffset = 0, drawingDraft }: {
+  roomId: string; item: Item; media?: MediaFile; editor?: boolean; active?: boolean; serverOffset?: number; drawingDraft?: DrawingStroke;
 }) {
+  if (item.type === 'drawing') return <DrawingContent name={item.name} width={item.sourceWidth} height={item.sourceHeight} strokes={item.strokes} draft={drawingDraft} />;
   if (item.type === 'shape') return <ShapeContent item={item} />;
   if (item.type === 'text') return <TextContent item={item}>{item.text}</TextContent>;
   if (item.type === 'timer') return <TimerContent item={item} serverOffset={serverOffset} />;

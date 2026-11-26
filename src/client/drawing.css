@@ -1,0 +1,33 @@
+.drawing-toolbar {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  background: #1b1e27;
+  border-bottom: 1px solid #34354a;
+}
+.drawing-tool-group { display: flex; align-items: center; gap: 4px; }
+.drawing-tool { width: 28px; height: 28px; border: 1px solid transparent; }
+.drawing-tool[aria-pressed="true"] { color: #e9ddff; background: #352955; border-color: #765eb0; }
+.drawing-palette { flex-wrap: wrap; }
+.drawing-swatch {
+  width: 19px;
+  height: 19px;
+  border: 1px solid #ffffff40;
+  border-radius: 50%;
+  padding: 0;
+}
+.drawing-swatch[aria-pressed="true"] { outline: 1px solid #d8c5ff; outline-offset: 2px; }
+.drawing-color { width: 25px; height: 25px; padding: 2px; margin: 0 4px; cursor: pointer; }
+.drawing-settings { flex-wrap: wrap; gap: 5px 10px; }
+.drawing-settings label { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #b4bdd0; }
+.drawing-settings input[type="range"] { width: 58px; height: 18px; margin: 0; padding: 0; accent-color: #a78bfa; }
+.drawing-settings output { min-width: 31px; color: #dfd4f6; font-variant-numeric: tabular-nums; }
+.drawing-layer-controls { margin-left: auto; gap: 8px; min-width: 0; }
+.drawing-layer-controls span { color: #b1abc3; font-size: 11px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; max-width: 185px; }
+.drawing-layer-controls .secondary-button { padding: 4px 7px; min-height: 25px; font-size: 11px; white-space: nowrap; }
+.item-drawing { display: block; width: 100%; height: 100%; pointer-events: none; }
+.canvas-drawing:not(.selected), .drawing-mode .canvas-item { pointer-events: none; }
+.drawing-mode:not(.panning) { cursor: crosshair; }

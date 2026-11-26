@@ -5,6 +5,10 @@ import { resizeItem, type ResizeHandle } from '../shared/canvas-geometry';
 import { snapMove, type SnapResult } from '../shared/snapping';
 import { boundsOf, moveItems, selectionBounds } from '../shared/editing';
 import { ItemContent, itemStyle } from './components';
+import { DrawingContent } from './DrawingContent';
+import { ShapeContent } from './ShapeContent';
+import type { DrawingOptions } from './DrawingToolbar';
+import { useDrawingGesture } from './useDrawingGesture';
 import type { RoomConnection } from './useRoom';
 
 export interface View { x: number; y: number; zoom: number }
@@ -12,6 +16,7 @@ interface Props {
   room: RoomConnection; selectedIds: string[]; setSelection: React.Dispatch<React.SetStateAction<string[]>>;
   view: View; setView: React.Dispatch<React.SetStateAction<View>>;
   grid: boolean; snap: boolean; hand: boolean; fitSignal: number;
+  drawing: DrawingOptions | null;
   revealUpload: Stage | null;
   upload: (files: FileList | File[], at?: { x: number; y: number }) => void; chooseFile: () => void;
 }
@@ -27,7 +32,7 @@ const handles: { handle: ResizeHandle; className: string; label: string }[] = [
   { handle: 'e', className: 'edge right', label: 'Estirar desde la derecha' },
 ];
 
-export function Canvas({ room, selectedIds, setSelection, view, setView, grid, snap, hand, fitSignal, revealUpload, upload, chooseFile }: Props) {
+export function Canvas({ room, selectedIds, setSelection, view, setView, grid, snap, hand, fitSignal, drawing, revealUpload, upload, chooseFile }: Props) {
   const canvas = useRef<HTMLDivElement>(null);
   const lastRevealed = useRef<Stage | null>(null);
   const viewRef = useRef(view); viewRef.current = view;
@@ -39,6 +44,7 @@ export function Canvas({ room, selectedIds, setSelection, view, setView, grid, s
   const [draggingFile, setDraggingFile] = useState(false);
   const state = room.state!;
   const enabled = room.status === 'connected' && room.role === 'editor';
+  const { active: activeDrawing, draft, start: startDrawing, move: moveDrawing, end: endDrawing } = useDrawingGesture(drawing, room, state.stage, view);
   const fit = useCallback(() => {
     const node = canvas.current; if (!node) return;
     const zoom = Math.min((node.clientWidth - 112) / state.stage.w, (node.clientHeight - 140) / state.stage.h, 1);
@@ -69,13 +75,14 @@ export function Canvas({ room, selectedIds, setSelection, view, setView, grid, s
   useEffect(() => {
     const node = canvas.current!;
     const wheel = (e: WheelEvent) => {
-      e.preventDefault(); const bounds = node.getBoundingClientRect(); const v = viewRef.current;
+      e.preventDefault(); if (activeDrawing.current) return;
+      const bounds = node.getBoundingClientRect(); const v = viewRef.current;
       const zoom = clamp(v.zoom * Math.exp(-e.deltaY * .0015), .08, 2);
       const x = e.clientX - bounds.left, y = e.clientY - bounds.top;
       setView({ zoom, x: x - (x - v.x) * zoom / v.zoom, y: y - (y - v.y) * zoom / v.zoom });
     };
     node.addEventListener('wheel', wheel, { passive: false }); return () => node.removeEventListener('wheel', wheel);
-  }, [setView]);
+  }, [activeDrawing, setView]);
 
   function leaveField() {
     const field = document.activeElement;
@@ -83,7 +90,7 @@ export function Canvas({ room, selectedIds, setSelection, view, setView, grid, s
   }
 
   function dragItem(event: ReactPointerEvent, item: Item, mode: 'move' | 'resize' | 'rotate' = 'move', handle: ResizeHandle = 'se') {
-    if (hand || space || event.button === 1) return;
+    if (hand || space || drawing || event.button === 1) return;
     event.stopPropagation();
     if (!enabled || event.button !== 0) return;
     leaveField(); event.preventDefault();
@@ -133,6 +140,7 @@ export function Canvas({ room, selectedIds, setSelection, view, setView, grid, s
     node.addEventListener('pointermove', move); node.addEventListener('pointerup', end); node.addEventListener('pointercancel', end);
   }
   function background(event: ReactPointerEvent<HTMLDivElement>) {
+    if (activeDrawing.current) return;
     leaveField();
     if (event.button === 1 || (event.button === 0 && (hand || space))) {
       event.preventDefault(); const node = event.currentTarget; node.setPointerCapture(event.pointerId);
@@ -140,7 +148,8 @@ export function Canvas({ room, selectedIds, setSelection, view, setView, grid, s
       const move = (e: PointerEvent) => setView({ ...view, x: start.view.x + e.clientX - start.x, y: start.view.y + e.clientY - start.y });
       const end = () => { node.removeEventListener('pointermove', move); node.removeEventListener('pointerup', end); node.removeEventListener('pointercancel', end); };
       node.addEventListener('pointermove', move); node.addEventListener('pointerup', end); node.addEventListener('pointercancel', end);
-    } else if (event.button === 0) {
+    } else if (drawing) startDrawing(event);
+    else if (event.button === 0) {
       const node = event.currentTarget, rect = node.getBoundingClientRect();
       const x = event.clientX - rect.left, y = event.clientY - rect.top;
       const previous = event.shiftKey || event.ctrlKey || event.metaKey ? selectedIds : [];
@@ -164,8 +173,9 @@ export function Canvas({ room, selectedIds, setSelection, view, setView, grid, s
       node.addEventListener('pointermove', move); node.addEventListener('pointerup', end); node.addEventListener('pointercancel', end);
     }
   }
-  return <div className={`canvas ${hand || space ? 'panning' : ''} ${draggingFile ? 'file-over' : ''}`} ref={canvas} data-testid="editor-canvas"
-    onPointerDown={background} onAuxClick={e => e.preventDefault()}
+  return <div className={`canvas ${hand || space ? 'panning' : ''} ${drawing ? 'drawing-mode' : ''} ${draggingFile ? 'file-over' : ''}`} ref={canvas} data-testid="editor-canvas"
+    onPointerDown={background} onPointerMove={moveDrawing} onPointerUp={event => endDrawing(event)}
+    onPointerCancel={event => endDrawing(event, true)} onLostPointerCapture={event => endDrawing(event, true)} onAuxClick={e => e.preventDefault()}
     onDragOver={e => { e.preventDefault(); setDraggingFile(true); }}
     onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDraggingFile(false); }}
     onDrop={e => {
@@ -178,20 +188,21 @@ export function Canvas({ room, selectedIds, setSelection, view, setView, grid, s
     {grid && <div className="canvas-grid" style={{ backgroundSize: `${40 * view.zoom}px ${40 * view.zoom}px`, backgroundPosition: `${view.x}px ${view.y}px` }} />}
     <div className="canvas-topnote"><span>ESCENARIO</span><span>Los elementos visibles dentro aparecen en tu overlay</span></div>
     <div className="world" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}>
-      <div className="stage-paper" style={{ width: state.stage.w, height: state.stage.h }} />
+      <div className="stage-paper" style={{ left: state.stage.x, top: state.stage.y, width: state.stage.w, height: state.stage.h }} />
       <div className="stage-caption" style={{ transform: `scale(${1 / view.zoom})` }}><span className="stage-dot" />OVERLAY · {state.stage.w} × {state.stage.h}</div>
       {room.rendered.map(item => <div key={item.id} data-item-id={item.id}
-        className={`canvas-item ${selectedIds.includes(item.id) ? 'selected' : ''} ${item.locked ? 'locked' : ''} ${!item.visible ? 'is-hidden' : ''}`}
+        className={`canvas-item ${item.type === 'drawing' ? 'canvas-drawing' : ''} ${selectedIds.includes(item.id) ? 'selected' : ''} ${item.locked ? 'locked' : ''} ${!item.visible ? 'is-hidden' : ''}`}
         style={{ ...itemStyle(item), opacity: 1, '--handle-scale': 1 / view.zoom } as React.CSSProperties}
         onPointerDown={e => dragItem(e, item)}>
         <div className="canvas-item-content" style={{ opacity: item.visible ? item.opacity : .25 }}>
-          <ItemContent roomId={state.roomId} item={item} media={'mediaId' in item ? state.media.find(m => m.id === item.mediaId) : undefined} editor active={item.visible && intersectsStage(item, state.stage)} serverOffset={room.serverOffset} />
+          <ItemContent roomId={state.roomId} item={item} media={'mediaId' in item ? state.media.find(m => m.id === item.mediaId) : undefined} editor active={item.visible && intersectsStage(item, state.stage)} serverOffset={room.serverOffset}
+            drawingDraft={draft?.type === 'stroke' && draft.layerId === item.id ? draft.stroke : undefined} />
         </div>
         {!item.visible && <>
           <div className="hidden-item-border" style={{ borderWidth: 1 / view.zoom }} />
           <span className="hidden-item-label"><EyeOff size={11} />Oculto</span>
         </>}
-        {selectedIds.includes(item.id) && <>
+        {!drawing && selectedIds.includes(item.id) && <>
           <div className="selection-border" style={{ borderWidth: 1.5 / view.zoom }} />
           <div className="selection-label">{item.locked && <LockKeyhole size={10} />}{!intersectsStage(item, state.stage) ? 'Fuera del escenario' : item.name}</div>
           {!item.locked && selectedIds.length === 1 && <>
@@ -202,12 +213,15 @@ export function Canvas({ room, selectedIds, setSelection, view, setView, grid, s
           <span className="selection-measures">{Math.round(item.w)} × {Math.round(item.h)} · {Math.round(item.rot)}°</span>
         </>}
       </div>)}
-      {groupBounds && <div className="group-border" style={{ left: groupBounds.x, top: groupBounds.y, width: groupBounds.w, height: groupBounds.h, borderWidth: 1 / view.zoom }} />}
+      {!drawing && groupBounds && <div className="group-border" style={{ left: groupBounds.x, top: groupBounds.y, width: groupBounds.w, height: groupBounds.h, borderWidth: 1 / view.zoom }} />}
+      {draft?.type === 'shape' && <div aria-hidden="true" style={itemStyle(draft.item)}><ShapeContent item={draft.item} /></div>}
+      {draft?.type === 'stroke' && !draft.layerId && <div style={{ position: 'absolute', left: draft.bounds.x, top: draft.bounds.y,
+        width: draft.bounds.w, height: draft.bounds.h }}><DrawingContent width={draft.bounds.w} height={draft.bounds.h} strokes={[]} draft={draft.stroke} /></div>}
     </div>
     {guides.x !== undefined && <div className="snap-guide vertical" data-testid="snap-x" style={{ left: guides.x * view.zoom + view.x }} />}
     {guides.y !== undefined && <div className="snap-guide horizontal" data-testid="snap-y" style={{ top: guides.y * view.zoom + view.y }} />}
     {marquee && <div className="selection-marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
-    {state.items.length === 0 && <div className="empty-stage"><span className="empty-art"><ImagePlus size={30} strokeWidth={1.3} /></span>
+    {state.items.length === 0 && !drawing && <div className="empty-stage"><span className="empty-art"><ImagePlus size={30} strokeWidth={1.3} /></span>
       <h2>El escenario es tuyo</h2><p>Arrastra un archivo al lienzo<br />y dale personalidad a tu directo.</p>
       <button className="secondary-button" onPointerDown={e => e.stopPropagation()} onClick={chooseFile} disabled={!enabled}><Upload size={14} />Añadir archivo</button>
       <span className="empty-formats">IMÁGENES Y GIF · MP4 Y WEBM</span>

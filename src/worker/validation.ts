@@ -2,10 +2,17 @@ import { z } from 'zod';
 import { shapeKinds } from '../shared/model';
 import { alignments } from '../shared/editing';
 import { MAX_TIMER_DURATION } from '../shared/timers';
+import { drawingBrushes, maxBrushWidth, maxStrokePoints } from '../shared/drawing';
 
 const coordinate = z.number().finite().min(-100_000).max(100_000);
 const id = z.string().uuid();
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+const drawingWidth = z.number().int().min(1).max(maxBrushWidth);
+const drawingOpacity = z.number().min(.05).max(1);
+const localPoint = z.tuple([z.number().int().min(0).max(3840), z.number().int().min(0).max(3840)]);
+const stagePoint = z.tuple([coordinate, coordinate]);
+const stroke = z.object({ brush: z.enum(drawingBrushes), color, width: drawingWidth, opacity: drawingOpacity,
+  points: z.array(localPoint).min(1).max(maxStrokePoints) }).strict();
 const geometry = {
   x: coordinate, y: coordinate,
   w: z.number().finite().min(1).max(16_384), h: z.number().finite().min(1).max(16_384),
@@ -43,6 +50,10 @@ export const clientMessage = z.discriminatedUnion('t', [
   z.object({ t: z.literal('item.add'), mediaId: id, x: coordinate, y: coordinate, requestId }).strict(),
   z.object({ t: z.literal('text.add'), x: coordinate, y: coordinate, requestId }).strict(),
   z.object({ t: z.literal('shape.add'), shape: z.enum(shapeKinds), x: coordinate, y: coordinate, requestId }).strict(),
+  z.object({ t: z.literal('shape.draw'), shape: z.enum(shapeKinds), start: stagePoint, end: stagePoint, color,
+    width: drawingWidth, opacity: drawingOpacity, requestId }).strict(),
+  z.object({ t: z.literal('drawing.add'), stroke: stroke.optional(), requestId }).strict(),
+  z.object({ t: z.literal('drawing.stroke'), id, stroke, requestId }).strict(),
   z.object({ t: z.literal('timer.add'), kind: z.enum(['countdown', 'stopwatch']), x: coordinate, y: coordinate, requestId }).strict(),
   z.object({ t: z.literal('timer.control'), id, action: z.enum(['start', 'pause', 'reset']), requestId }).strict(),
   z.object({ t: z.literal('timer.set'), id, durationMs: z.number().int().min(1000).max(MAX_TIMER_DURATION).multipleOf(1000), requestId }).strict(),

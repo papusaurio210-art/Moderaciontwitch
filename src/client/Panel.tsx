@@ -1,23 +1,35 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, Check, CheckCheck, ChevronDown, Copy, ExternalLink, Eye, EyeOff, Grid2X2, Hand,
+import { ArrowDown, ArrowUp, Brush, Check, CheckCheck, ChevronDown, Copy, ExternalLink, Eye, EyeOff, Grid2X2, Hand,
   Image as ImageIcon, ImagePlus, Keyboard, Layers, Link, LoaderCircle, LockKeyhole, Maximize, Minus,
   MousePointer2, PanelRight, Plus, Settings2, Trash2, UnlockKeyhole, Upload, X, Type, Square, Circle, ArrowRight, Hourglass, Timer, Undo2, Redo2, Magnet, ClipboardPaste, Users } from 'lucide-react';
 import { clamp, shapeDefaults, type ItemPatch, type ShapeKind, type TimerKind, type Stage } from '../shared/model';
 import { initialMediaSize, occupiedBounds, uploadPlacement } from '../shared/canvas-geometry';
 import { viewerKeyFromEditor } from '../shared/keys';
+import { isDrawingBrush, type BrushStyle, type DrawingBrush } from '../shared/drawing';
 import { Brand, ConnectionBadge, ViewerCount, ItemIcon } from './components';
 import { Canvas, type View } from './Canvas';
 import type { RoomConnection } from './useRoom';
 import { NumberField, NameField, TextProperties, VideoProperties, ShapeProperties } from './Properties';
 import { TimerProperties } from './TimerProperties';
 import { StageSettings } from './StageSettings';
+import { DrawingToolbar, type DrawingTool } from './DrawingToolbar';
 import { SelectionTools } from './SelectionTools';
 import { Library } from './Library';
 import { SaveCurrentChannel } from './Channels';
 import { inspectFile } from './media';
 
 function Tool({ label, active, onClick, children, disabled }: { label: string; active?: boolean; onClick: () => void; children: ReactNode; disabled?: boolean }) {
-  return <button className={`icon-button ${active ? 'active' : ''}`} aria-label={label} title={label} onClick={onClick} disabled={disabled}>{children}</button>;
+  return <button className={`icon-button ${active ? 'active' : ''}`} aria-label={label} aria-pressed={active} title={label} onClick={onClick} disabled={disabled}>{children}</button>;
+}
+
+const brushWidths: Record<DrawingBrush, number> = { pencil: 2, brush: 10, marker: 24, eraser: 24 };
+const drawingColorStorage = 'overlay-studio:drawing-colors';
+
+function loadDrawingColors(): string[] {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(drawingColorStorage) ?? '[]');
+    return Array.isArray(stored) ? stored.filter((value): value is string => typeof value === 'string' && /^#[\da-f]{6}$/i.test(value)).slice(0, 6) : [];
+  } catch { return []; }
 }
 
 export function Panel({ room, editorKey }: { room: RoomConnection; editorKey: string }) {
@@ -33,6 +45,10 @@ export function Panel({ room, editorKey }: { room: RoomConnection; editorKey: st
   const [stageSettings, setStageSettings] = useState(false);
   const [grid, setGrid] = useState(true);
   const [hand, setHand] = useState(false);
+  const [drawing, setDrawing] = useState(false);
+  const [drawingTool, setDrawingTool] = useState<DrawingTool>('brush');
+  const [brush, setBrush] = useState<BrushStyle>({ brush: 'brush', color: '#a78bfa', width: 10, opacity: 1 });
+  const [recentColors, setRecentColors] = useState(loadDrawingColors);
   const [view, setView] = useState<View>({ x: 0, y: 0, zoom: .4 });
   const [fitSignal, setFitSignal] = useState(0);
   const [revealUpload, setRevealUpload] = useState<Stage | null>(null);
@@ -44,6 +60,7 @@ export function Panel({ room, editorKey }: { room: RoomConnection; editorKey: st
   const fileInput = useRef<HTMLInputElement>(null);
   const enabled = room.status === 'connected' && room.role === 'editor';
   const selected = room.rendered.find(i => i.id === selectedId);
+  const drawingOptions = { tool: drawingTool, style: brush, layer: selected?.type === 'drawing' ? selected : undefined };
   const media = selected && 'mediaId' in selected ? state.media.find(m => m.id === selected.mediaId) : null;
   const overlayUrl = viewerKey ? `${location.origin}/overlay/${state.roomId}?k=${viewerKey}` : '';
   const editUrl = `${location.origin}/panel/${state.roomId}#key=${editorKey}`;
@@ -51,13 +68,17 @@ export function Panel({ room, editorKey }: { room: RoomConnection; editorKey: st
   useEffect(() => { void viewerKeyFromEditor(editorKey).then(setViewerKey); }, [editorKey]);
   useEffect(() => { if (room.lastAddedIds.length) setSelection(room.lastAddedIds); }, [room.lastAddedIds]);
   useEffect(() => { if (room.clipboardCopied) setNotice('Selección copiada. Puedes pegarla en este panel.'); }, [room.clipboardCopied]);
+  useEffect(() => {
+    try { localStorage.setItem(drawingColorStorage, JSON.stringify(recentColors)); }
+    catch { /* Colors remain available while the editor is open. */ }
+  }, [recentColors]);
   useEffect(() => { document.title = `${state.name} · Overlay Studio`; }, [state.name]);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 3200); return () => clearTimeout(timer); }, [notice]);
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (document.querySelector('[role=dialog]') || /INPUT|TEXTAREA|SELECT/.test((event.target as HTMLElement).tagName) || help || links || stageSettings) return;
       if ((event.ctrlKey || event.metaKey) && event.key === '0') { event.preventDefault(); setFitSignal(n => n + 1); }
-      if (event.key === 'Escape') setSelection([]);
+      if (event.key === 'Escape') { if (drawing) setDrawing(false); else setSelection([]); }
       if (!enabled) return;
       const modifier = event.ctrlKey || event.metaKey, key = event.key.toLowerCase();
       if (modifier && key === 'a') { event.preventDefault(); setSelection(state.items.map(i => i.id)); return; }
@@ -80,7 +101,7 @@ export function Panel({ room, editorKey }: { room: RoomConnection; editorKey: st
       }
     };
     window.addEventListener('keydown', keydown); return () => window.removeEventListener('keydown', keydown);
-  }, [selection, state.items, enabled, room.send, room.pending, room.history, room.clipboardCount, help, links, stageSettings]);
+  }, [selection, state.items, enabled, room.send, room.pending, room.history, room.clipboardCount, help, links, stageSettings, drawing]);
 
   async function upload(files: FileList | File[], at?: { x: number; y: number }) {
     if (!enabled || uploading) return;
@@ -122,13 +143,23 @@ export function Panel({ room, editorKey }: { room: RoomConnection; editorKey: st
     room.send({ t: 'item.reorder', ids });
   }
   function addTimer(kind: TimerKind) {
-    setHand(false);
+    setHand(false); setDrawing(false);
     room.send({ t: 'timer.add', kind, x: state.stage.x + (state.stage.w - 640) / 2, y: state.stage.y + (state.stage.h - 140) / 2 });
   }
   function addShape(shape: ShapeKind) {
     const size = shapeDefaults[shape];
-    setHand(false);
+    setHand(false); setDrawing(false);
     room.send({ t: 'shape.add', shape, x: state.stage.x + (state.stage.w - size.w) / 2, y: state.stage.y + (state.stage.h - size.h) / 2 });
+  }
+  function chooseDrawingTool(tool: DrawingTool) {
+    if (tool === drawingTool) return;
+    setDrawingTool(tool);
+    const brush = isDrawingBrush(tool) ? tool : 'brush';
+    setBrush(style => ({ ...style, width: isDrawingBrush(tool) ? brushWidths[tool] : 6, brush }));
+  }
+  function chooseColor(color: string) {
+    setBrush(style => ({ ...style, color }));
+    setRecentColors(colors => [color, ...colors.filter(value => value !== color)].slice(0, 6));
   }
   function zoomBy(factor: number) { setView(v => ({ ...v, zoom: clamp(v.zoom * factor, .08, 2) })); }
 
@@ -140,8 +171,10 @@ export function Panel({ room, editorKey }: { room: RoomConnection; editorKey: st
         <Tool label="Enlaces del estudio" onClick={() => setLinks(true)}><ChevronDown size={16} /></Tool></div>
     </header>
     <div className="studio-body">
-      <nav className="tool-rail" aria-label="Herramientas"><Tool label="Seleccionar" active={!hand} onClick={() => setHand(false)}><MousePointer2 size={20} /></Tool>
-        <Tool label="Mover lienzo" active={hand} onClick={() => setHand(true)}><Hand size={20} /></Tool><span className="rail-divider" />
+      <nav className="tool-rail" aria-label="Herramientas"><Tool label="Seleccionar" active={!hand && !drawing} onClick={() => { setHand(false); setDrawing(false); }}><MousePointer2 size={20} /></Tool>
+        <Tool label="Mover lienzo" active={hand} onClick={() => { setHand(true); setDrawing(false); }}><Hand size={20} /></Tool>
+        <Tool label="Dibujar" active={drawing} disabled={!enabled} onClick={() => { setHand(false); setDrawing(value => !value); setTab('layers'); }}><Brush size={20} /></Tool>
+        <span className="rail-divider" />
         <Tool label="Añadir archivo" onClick={() => fileInput.current?.click()} disabled={!enabled || uploading}><ImagePlus size={21} /></Tool>
         <Tool label="Añadir texto" onClick={() => room.send({ t: 'text.add', x: 120, y: 120 })} disabled={!enabled}><Type size={21} /></Tool>
         <span className="rail-divider" />
@@ -173,14 +206,17 @@ export function Panel({ room, editorKey }: { room: RoomConnection; editorKey: st
           <Tool label="Alejar" onClick={() => zoomBy(1 / 1.2)}><Minus size={14} /></Tool><span className="zoom-value">{Math.round(view.zoom * 100)}%</span><Tool label="Acercar" onClick={() => zoomBy(1.2)}><Plus size={14} /></Tool>
           <button className="fit-button" title="Ajustar al escenario (Ctrl+0)" onClick={() => setFitSignal(n => n + 1)}><Maximize size={13} /><span>Ajustar</span></button></div>
       </div>
-        <Canvas room={room} selectedIds={selectedIds} setSelection={setSelection} view={view} setView={setView} grid={grid} snap={snap} hand={hand} fitSignal={fitSignal} revealUpload={revealUpload} upload={(files, at) => void upload(files, at)} chooseFile={() => fileInput.current?.click()} />
+        {drawing && <DrawingToolbar options={drawingOptions} recent={recentColors} enabled={enabled} busy={!!room.pending}
+          chooseTool={chooseDrawingTool} chooseColor={chooseColor} updateStyle={patch => setBrush(style => ({ ...style, ...patch }))}
+          addLayer={() => room.send({ t: 'drawing.add' })} />}
+        <Canvas room={room} selectedIds={selectedIds} setSelection={setSelection} view={view} setView={setView} grid={grid} snap={snap} hand={hand} fitSignal={fitSignal} drawing={drawing ? drawingOptions : null} revealUpload={revealUpload} upload={(files, at) => void upload(files, at)} chooseFile={() => fileInput.current?.click()} />
         <footer className="canvas-footer"><span className={`save-state ${room.pending || room.status !== 'connected' ? 'pending' : ''}`}>{room.pending ? <LoaderCircle className="spin" size={13} /> : <CheckCheck size={14} />}
           {room.status !== 'connected' ? 'Esperando conexión' : room.pending ? 'Guardando cambios…' : room.isPreviewing ? 'Editando en vivo…' : 'Cambios guardados'}</span>
           <span>{state.items.length} {state.items.length === 1 ? 'elemento' : 'elementos'}<i />{state.stage.w} × {state.stage.h}<span className="footer-transparent"><i />Fondo transparente</span></span></footer>
       </main>
       <aside className="properties-panel"><div className="properties-heading"><span><span className="purple-dot" />PROPIEDADES</span><Settings2 size={15} /></div>
         {selected ? <fieldset className="properties-content" disabled={!enabled}>
-          <div className="selected-type"><span><ItemIcon item={selected} />{selected.type === 'shape' ? shapeDefaults[selected.shape].name : selected.type === 'timer' ? selected.kind === 'countdown' ? 'Cuenta regresiva' : 'Cronómetro' : { image: 'Imagen', gif: 'GIF animado', video: 'Vídeo', text: 'Texto' }[selected.type]}</span><div><Tool label={selected.visible ? 'Ocultar elemento' : 'Mostrar elemento'} onClick={() => save({ visible: !selected.visible })}>{selected.visible ? <Eye size={15} /> : <EyeOff size={15} />}</Tool>
+          <div className="selected-type"><span><ItemIcon item={selected} />{selected.type === 'shape' ? shapeDefaults[selected.shape].name : selected.type === 'timer' ? selected.kind === 'countdown' ? 'Cuenta regresiva' : 'Cronómetro' : { image: 'Imagen', gif: 'GIF animado', video: 'Vídeo', text: 'Texto', drawing: 'Dibujo' }[selected.type]}</span><div><Tool label={selected.visible ? 'Ocultar elemento' : 'Mostrar elemento'} onClick={() => save({ visible: !selected.visible })}>{selected.visible ? <Eye size={15} /> : <EyeOff size={15} />}</Tool>
             <Tool label={selected.locked ? 'Desbloquear elemento' : 'Bloquear elemento'} active={selected.locked} onClick={() => save({ locked: !selected.locked })}>{selected.locked ? <LockKeyhole size={14} /> : <UnlockKeyhole size={14} />}</Tool></div></div>
           <SelectionTools items={selectedItems} room={room} />
           <NameField key={`name:${selected.id}`} item={selected} save={save} />

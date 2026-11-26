@@ -27,7 +27,10 @@ export function alignItems(items: Item[], alignment: Alignment, target: Stage): 
   });
 }
 
-export interface HistoryEntry { before: Item[]; after: Item[]; orderBefore?: string[]; orderAfter?: string[]; stageBefore?: Stage; stageAfter?: Stage }
+export interface HistoryEntry {
+  before: Item[]; after: Item[]; orderBefore?: string[]; orderAfter?: string[]; stageBefore?: Stage; stageAfter?: Stage;
+  drawingStroke?: Extract<Operation, { t: 'drawing.stroke' }>;
+}
 export interface EditHistory { undo: HistoryEntry[]; redo: HistoryEntry[] }
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 export function historyEntry(before: Item[], after: Item[], stageBefore?: Stage, stageAfter?: Stage): HistoryEntry | null {
@@ -39,6 +42,13 @@ export function historyEntry(before: Item[], after: Item[], stageBefore?: Stage,
   return { before: before.filter(i => changed.has(i.id)), after: after.filter(i => changed.has(i.id)), ...(reordered ? { orderBefore, orderAfter } : {}), ...(resized ? { stageBefore, stageAfter } : {}) };
 }
 export function historyOperation(state: RoomState, entry: HistoryEntry, direction: 'undo' | 'redo'): Operation | null {
+  if (entry.drawingStroke) {
+    const op = entry.drawingStroke;
+    const item = state.items.find(item => item.id === op.id);
+    const undo = direction === 'undo';
+    if (item?.type !== 'drawing' || item.locked || item.strokes.some(stroke => stroke.rev === op.stroke.rev) !== undo) return null;
+    return undo ? { ...op, remove: true } : op;
+  }
   if (entry.stageBefore && entry.stageAfter) {
     if (!same(state.stage, direction === 'undo' ? entry.stageAfter : entry.stageBefore)) return null;
     return { t: 'stage.set', stage: direction === 'undo' ? entry.stageBefore : entry.stageAfter };

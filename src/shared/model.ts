@@ -1,3 +1,5 @@
+import type { DrawingPoint, DrawingStroke, SavedStroke } from './drawing';
+
 export interface Stage { x: number; y: number; w: number; h: number }
 export interface BaseItem {
   id: string; name: string;
@@ -31,7 +33,10 @@ export const shapeDefaults: Record<ShapeKind, ShapeStyle & { name: string; w: nu
   line: { name: 'Línea', w: 360, h: 32, fill: null, borderColor: '#ffffff', borderWidth: 6 },
   arrow: { name: 'Flecha', w: 360, h: 80, fill: null, borderColor: '#ffffff', borderWidth: 8 },
 };
-export type Item = ImageItem | VideoItem | TextItem | ShapeItem | TimerItem;
+export interface DrawingItem extends BaseItem {
+  type: 'drawing'; sourceWidth: number; sourceHeight: number; strokes: SavedStroke[];
+}
+export type Item = ImageItem | VideoItem | TextItem | ShapeItem | TimerItem | DrawingItem;
 export type ItemPatch = Partial<Omit<BaseItem, 'id'> & TextStyle & ShapeStyle & { text: string; fit: Fit; loop: boolean; muted: boolean; volume: number }>;
 export const defaultTextStyle: TextStyle = {
   fontFamily: 'Inter', fontSize: 64, color: '#ffffff', bold: true, italic: false, align: 'left',
@@ -59,6 +64,9 @@ export type EditCommand =
   | { t: 'item.add'; mediaId: string; x: number; y: number }
   | { t: 'text.add'; x: number; y: number }
   | { t: 'shape.add'; shape: ShapeKind; x: number; y: number }
+  | { t: 'shape.draw'; shape: ShapeKind; start: DrawingPoint; end: DrawingPoint; color: string; width: number; opacity: number }
+  | { t: 'drawing.add'; stroke?: DrawingStroke }
+  | { t: 'drawing.stroke'; id: string; stroke: DrawingStroke }
   | { t: 'timer.add'; kind: TimerKind; x: number; y: number }
   | { t: 'timer.control'; id: string; action: TimerAction }
   | { t: 'timer.set'; id: string; durationMs: number }
@@ -72,6 +80,7 @@ export type Operation =
   | { t: 'stage.set'; stage: Stage }
   | { t: 'items.change'; upserts: Item[]; removed: string[]; order?: string[] }
   | { t: 'item.upsert'; item: Item }
+  | { t: 'drawing.stroke'; id: string; stroke: SavedStroke; remove?: true }
   | { t: 'item.remove'; id: string }
   | { t: 'item.reorder'; ids: string[] }
   | { t: 'media.add'; media: MediaFile };
@@ -98,6 +107,12 @@ export function applyOperation(state: RoomState, op: Operation, rev: number): Ro
     }
     case 'item.upsert': return { ...state, rev, items: state.items.some(i => i.id === op.item.id)
       ? state.items.map(i => i.id === op.item.id ? op.item : i) : [...state.items, op.item] };
+    case 'drawing.stroke': return { ...state, rev, items: state.items.map(item => {
+      if (item.id !== op.id || item.type !== 'drawing') return item;
+      const strokes = op.remove ? item.strokes.filter(stroke => stroke.rev !== op.stroke.rev)
+        : [...item.strokes, op.stroke].sort((a, b) => a.rev - b.rev);
+      return { ...item, strokes };
+    }) };
     case 'item.remove': return { ...state, rev, items: state.items.filter(i => i.id !== op.id) };
     case 'item.reorder': return { ...state, rev, items: op.ids.map(id => state.items.find(i => i.id === id)!).filter(Boolean) };
     case 'media.add': return { ...state, rev, media: [...state.media, op.media] };
