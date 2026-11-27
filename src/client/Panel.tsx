@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, Brush, Check, CheckCheck, ChevronDown, Copy, ExternalLink, Eye, EyeOff, Grid2X2, Hand,
   Image as ImageIcon, ImagePlus, Keyboard, Layers, Link, LoaderCircle, LockKeyhole, Maximize, Minus,
-  MousePointer2, PanelRight, Plus, Settings2, Trash2, UnlockKeyhole, Upload, X, Type, Square, Circle, ArrowRight, Hourglass, Timer, Undo2, Redo2, Magnet, ClipboardPaste, Users } from 'lucide-react';
+  MousePointer2, Music2, PanelRight, Plus, Settings2, Trash2, UnlockKeyhole, Upload, X, Type, Square, Circle, ArrowRight, Hourglass, Timer, Undo2, Redo2, Magnet, ClipboardPaste, Users } from 'lucide-react';
 import { clamp, shapeDefaults, type ItemPatch, type ShapeKind, type TimerKind, type Stage } from '../shared/model';
 import { initialMediaSize, occupiedBounds, uploadPlacement } from '../shared/canvas-geometry';
 import { viewerKeyFromEditor } from '../shared/keys';
@@ -17,6 +17,7 @@ import { SelectionTools } from './SelectionTools';
 import { Library } from './Library';
 import { SaveCurrentChannel } from './Channels';
 import { inspectFile } from './media';
+import { MusicPanel } from './MusicPanel';
 
 function Tool({ label, active, onClick, children, disabled }: { label: string; active?: boolean; onClick: () => void; children: ReactNode; disabled?: boolean }) {
   return <button className={`icon-button ${active ? 'active' : ''}`} aria-label={label} aria-pressed={active} title={label} onClick={onClick} disabled={disabled}>{children}</button>;
@@ -46,6 +47,7 @@ export function Panel({ room, editorKey }: { room: RoomConnection; editorKey: st
   const [grid, setGrid] = useState(true);
   const [hand, setHand] = useState(false);
   const [drawing, setDrawing] = useState(false);
+  const [musicOpen, setMusicOpen] = useState(false);
   const [drawingTool, setDrawingTool] = useState<DrawingTool>('brush');
   const [brush, setBrush] = useState<BrushStyle>({ brush: 'brush', color: '#a78bfa', width: 10, opacity: 1 });
   const [recentColors, setRecentColors] = useState(loadDrawingColors);
@@ -76,7 +78,7 @@ export function Panel({ room, editorKey }: { room: RoomConnection; editorKey: st
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 3200); return () => clearTimeout(timer); }, [notice]);
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (document.querySelector('[role=dialog]') || /INPUT|TEXTAREA|SELECT/.test((event.target as HTMLElement).tagName) || help || links || stageSettings) return;
+      if (musicOpen || document.querySelector('[role=dialog]') || /INPUT|TEXTAREA|SELECT/.test((event.target as HTMLElement).tagName) || help || links || stageSettings) return;
       if ((event.ctrlKey || event.metaKey) && event.key === '0') { event.preventDefault(); setFitSignal(n => n + 1); }
       if (event.key === 'Escape') { if (drawing) setDrawing(false); else setSelection([]); }
       if (!enabled) return;
@@ -101,7 +103,7 @@ export function Panel({ room, editorKey }: { room: RoomConnection; editorKey: st
       }
     };
     window.addEventListener('keydown', keydown); return () => window.removeEventListener('keydown', keydown);
-  }, [selection, state.items, enabled, room.send, room.pending, room.history, room.clipboardCount, help, links, stageSettings, drawing]);
+  }, [selection, state.items, enabled, room.send, room.pending, room.history, room.clipboardCount, help, links, stageSettings, drawing, musicOpen]);
 
   async function upload(files: FileList | File[], at?: { x: number; y: number }) {
     if (!enabled || uploading) return;
@@ -166,12 +168,14 @@ export function Panel({ room, editorKey }: { room: RoomConnection; editorKey: st
   return <div className="studio">
     <header className="studio-header"><div className="studio-identity"><Brand compact /><span className="header-divider" /><div className="room-title"><strong>{state.name}</strong><span>Estudio de overlays</span></div><button className="resolution-tag stage-button" aria-label="Tamaño del escenario" title="Cambiar tamaño del escenario" onClick={() => setStageSettings(true)} disabled={!enabled}>{state.stage.w} × {state.stage.h}</button></div>
       <div className="header-status"><ConnectionBadge status={room.status} /><ViewerCount count={room.presence.viewers} /></div>
-      <div className="header-actions"><button className="secondary-button overlay-preview" onClick={() => window.open(overlayUrl, '_blank', 'noopener,noreferrer')} disabled={!viewerKey}><ExternalLink size={14} />Ver overlay</button>
+      <div className="header-actions"><button className="secondary-button overlay-preview" onClick={() => window.open(`${overlayUrl}&preview=1`, '_blank', 'noopener,noreferrer')} disabled={!viewerKey}><ExternalLink size={14} />Ver overlay</button>
         <button className="primary-button" onClick={() => void copy(overlayUrl, 'Enlace del overlay copiado')} disabled={!viewerKey}><Copy size={14} /><span>Copiar enlace OBS</span></button>
         <Tool label="Enlaces del estudio" onClick={() => setLinks(true)}><ChevronDown size={16} /></Tool></div>
     </header>
     <div className="studio-body">
-      <nav className="tool-rail" aria-label="Herramientas"><Tool label="Seleccionar" active={!hand && !drawing} onClick={() => { setHand(false); setDrawing(false); }}><MousePointer2 size={20} /></Tool>
+      <nav className="tool-rail" aria-label="Herramientas"><Tool label="Seleccionar" active={!musicOpen && !hand && !drawing} onClick={() => { setMusicOpen(false); setHand(false); setDrawing(false); }}><MousePointer2 size={20} /></Tool>
+        <Tool label="Música" active={musicOpen} onClick={() => setMusicOpen(value => !value)}><Music2 size={20} /></Tool>
+        {!musicOpen && <>
         <Tool label="Mover lienzo" active={hand} onClick={() => { setHand(true); setDrawing(false); }}><Hand size={20} /></Tool>
         <Tool label="Dibujar" active={drawing} disabled={!enabled} onClick={() => { setHand(false); setDrawing(value => !value); setTab('layers'); }}><Brush size={20} /></Tool>
         <span className="rail-divider" />
@@ -185,8 +189,10 @@ export function Panel({ room, editorKey }: { room: RoomConnection; editorKey: st
         <span className="rail-divider" />
         <Tool label="Añadir cuenta regresiva" onClick={() => addTimer('countdown')} disabled={!enabled}><Hourglass size={20} /></Tool>
         <Tool label="Añadir cronómetro" onClick={() => addTimer('stopwatch')} disabled={!enabled}><Timer size={20} /></Tool>
+        </>}
         <div className="rail-bottom"><a className="icon-button" href="/" target="_blank" rel="noopener noreferrer" aria-label="Mis canales" title="Mis canales (otra pestaña)"><Users size={19} /></a><SaveCurrentChannel roomId={state.roomId} editorKey={editorKey} name={state.name} enabled={enabled} /><Tool label="Atajos de teclado" onClick={() => setHelp(true)}><Keyboard size={19} /></Tool></div>
       </nav>
+      {musicOpen ? <MusicPanel room={room} editorKey={editorKey} /> : <>
       <aside className="library-panel"><div className="sidebar-tabs" role="tablist" aria-label="Contenido del estudio">
         <button role="tab" aria-selected={tab === 'library'} className={tab === 'library' ? 'selected' : ''} onClick={() => setTab('library')}><ImageIcon size={15} />Biblioteca</button>
         <button role="tab" aria-selected={tab === 'layers'} className={tab === 'layers' ? 'selected' : ''} onClick={() => setTab('layers')}><Layers size={15} />Capas<span className="count">{state.items.length}</span></button>
@@ -243,6 +249,7 @@ export function Panel({ room, editorKey }: { room: RoomConnection; editorKey: st
         </fieldset> : <div className="empty-properties"><span className="property-illustration"><MousePointer2 size={29} strokeWidth={1.2} /></span><h3>Cada detalle cuenta</h3><p>Selecciona un elemento para ajustar su posición, tamaño y apariencia.</p><div className="property-tips"><span><MousePointer2 size={14} />Clic para seleccionar</span><span><Maximize size={14} />Arrastra para transformar</span><span><Layers size={14} />Organiza desde Capas</span></div></div>}
         <div className="properties-footer"><PanelRight size={13} /><span>Lo que diseñas, en tu directo.</span></div>
       </aside>
+      </>}
     </div>
     <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,.mp4,.webm,.gif" multiple hidden aria-label="Subir archivos" onChange={e => e.target.files && void upload(e.target.files)} />
     {room.error && <div className="toast error-toast" role="alert"><span>{room.error}</span><button aria-label="Cerrar aviso" onClick={() => room.setError('')}><X size={15} /></button></div>}

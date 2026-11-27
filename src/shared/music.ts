@@ -1,0 +1,43 @@
+export const musicQueueLimit = 100;
+export const audioTypes = ['audio/mpeg', 'audio/wav', 'audio/ogg'] as const;
+export const maxAudioBytes = 50 * 1024 * 1024;
+
+export type MusicKind = 'audio' | 'youtube';
+export type MusicTrack = { id: string; title: string; resumeAt: number } & (
+  { kind: 'audio'; mediaId: string; duration?: number } | { kind: 'youtube'; videoId: string });
+export type MusicPhase = 'waiting' | 'paused' | 'loading' | 'playing' | 'blocked';
+export interface MusicPlayback {
+  track: MusicTrack; run: string; phase: MusicPhase; position: number; startedAt: number | null;
+}
+export interface MusicSnapshot {
+  queue: MusicTrack[]; current: MusicPlayback | null; requested: boolean; volume: number; issue: string;
+  available: Record<MusicKind, boolean>; ownsAudio: boolean; ownsYouTube: boolean;
+}
+
+export type MusicEditCommand =
+  | { t: 'music.enqueue'; mediaId: string }
+  | { t: 'music.youtube'; url: string }
+  | { t: 'music.remove'; id: string }
+  | { t: 'music.move'; id: string; direction: -1 | 1 }
+  | { t: 'music.control'; action: 'play' | 'pause' | 'skip' | 'retry'; run?: string }
+  | { t: 'music.volume'; volume: number };
+export type MusicPlayerCommand =
+  | { t: 'music.player'; kind: MusicKind; ready: boolean }
+  | { t: 'music.report'; run: string; phase: 'playing' | 'buffering' | 'paused' | 'blocked' | 'ended' | 'failed'; position?: number; code?: number };
+
+export function youtubeVideoId(link: string): string | null {
+  let url: URL;
+  try { url = new URL(link.trim()); } catch { return null; }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+  let id: string | null = null;
+  if (url.hostname === 'youtu.be') id = url.pathname.match(/^\/([^/]+)\/?$/)?.[1] ?? null;
+  if (['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(url.hostname)) {
+    id = url.pathname === '/watch' ? url.searchParams.get('v') : url.pathname.match(/^\/(?:shorts|embed|live)\/([^/]+)\/?$/)?.[1] ?? null;
+  }
+  return id && /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
+}
+
+export function musicPosition(playback: MusicPlayback, now: number) {
+  const position = playback.position + (playback.startedAt === null ? 0 : Math.max(0, now - playback.startedAt) / 1000);
+  return playback.track.kind === 'audio' && playback.track.duration ? Math.min(playback.track.duration, position) : position;
+}

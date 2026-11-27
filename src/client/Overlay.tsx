@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { intersectsStage } from '../shared/model';
 import { ItemContent, itemStyle } from './components';
 import type { RoomConnection } from './useRoom';
+import { OverlayMusic } from './OverlayMusic';
 
 export function Overlay({ room }: { room: RoomConnection }) {
   const [size, setSize] = useState({ w: innerWidth, h: innerHeight });
@@ -16,6 +17,7 @@ export function Overlay({ room }: { room: RoomConnection }) {
   if (!state) return debug ? <div className="overlay-debug">{room.error || 'Conectando al estudio…'}</div> : null;
   const scale = Math.min(size.w / state.stage.w, size.h / state.stage.h);
   return <>
+    <OverlayMusic room={room} />
     <div className={`overlay-clip ${debug ? 'debug-border' : ''}`} data-testid="overlay-stage"
       style={{ width: state.stage.w * scale, height: state.stage.h * scale }}>
       <div style={{ position: 'relative', width: state.stage.w, height: state.stage.h, transform: `scale(${scale})`, transformOrigin: 'top left' }}>

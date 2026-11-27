@@ -15,6 +15,7 @@ import './styles.css';
 import './media.css';
 import './channels.css';
 import './drawing.css';
+import './music.css';
 import { Home } from './Home';
 import { Panel } from './Panel';
 import { Overlay } from './Overlay';

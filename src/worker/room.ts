@@ -9,15 +9,18 @@ import { controlTimer } from '../shared/timers';
 import { initialMediaSize } from '../shared/canvas-geometry';
 import { sha256 } from '../shared/keys';
 import { maxDrawingBytes, maxDrawingLayers, shapeFromDrag } from '../shared/drawing';
+import { audioTypes, maxAudioBytes, type MusicKind } from '../shared/music';
 import { bearer, HttpError, json, smallJson } from './http';
-import { clientMessage, mediaMime, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, MAX_ROOM_BYTES } from './validation';
+import { audioMime, clientMessage, mediaMime, musicEditMessage, musicPlayerMessage, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, MAX_ROOM_BYTES } from './validation';
+import { MusicRoom, youtubeTrack, type MusicPeer } from './music-room';
 
-interface Attachment { session: string; role: Role | null; deadline: number; windowStart: number; messages: number }
+interface Attachment { session: string; role: Role | null; deadline: number; windowStart: number; messages: number; musicPlayer?: MusicKind }
 
 export class Room extends DurableObject<Env> {
   private state: RoomState | null = null;
   private editorHash = '';
   private viewerHash = '';
+  private readonly music: MusicRoom;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -30,6 +33,7 @@ export class Room extends DurableObject<Env> {
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS media_deletions (id TEXT PRIMARY KEY, attempts INTEGER NOT NULL, next_attempt INTEGER NOT NULL)');
     const row = ctx.storage.sql.exec<{ state: string; editor_hash: string; viewer_hash: string }>('SELECT state, editor_hash, viewer_hash FROM room WHERE id=1').toArray()[0];
     if (row) { this.state = JSON.parse(row.state); this.editorHash = row.editor_hash; this.viewerHash = row.viewer_hash; }
+    this.music = new MusicRoom(ctx.storage.sql, () => this.musicPeers(), (ws, msg) => this.send(ws, msg));
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
     ctx.blockConcurrencyWhile(() => this.scheduleAlarm());
   }
@@ -129,6 +133,15 @@ export class Room extends DurableObject<Env> {
   private snapshot(ws: WebSocket, role: Role, t: 'welcome' | 'state') {
     this.send(ws, { t, state: this.state!, role, serverNow: Date.now() });
     if (role === 'editor') { this.historyStatus(ws); this.send(ws, { t: 'clipboard', count: this.clipboard(ws).items.length }); }
+    const a = ws.deserializeAttachment() as Attachment;
+    this.music.sendTo({ socket: ws, role, session: a.session, player: a.musicPlayer });
+  }
+  private musicPeers(): MusicPeer[] {
+    return this.ctx.getWebSockets().flatMap(socket => {
+      if (socket.readyState !== WebSocket.OPEN) return [];
+      const a = socket.deserializeAttachment() as Attachment;
+      return a.role ? [{ socket, role: a.role, session: a.session, player: a.musicPlayer }] : [];
+    });
   }
   private async scheduleAlarm() {
     const deadlines = this.ctx.getWebSockets().filter(ws => ws.readyState === WebSocket.OPEN)
@@ -174,6 +187,33 @@ export class Room extends DurableObject<Env> {
       let parsed: unknown;
       try { parsed = JSON.parse(data); } catch { throw new HttpError(400, 'JSON no válido.'); }
       if (parsed && typeof parsed === 'object' && 'requestId' in parsed && typeof parsed.requestId === 'string') requestId = parsed.requestId.slice(0, 80);
+      if (a.role && parsed && typeof parsed === 'object' && 't' in parsed && typeof parsed.t === 'string' && parsed.t.startsWith('music.')) {
+        const player = musicPlayerMessage.safeParse(parsed);
+        if (player.success) {
+          const msg = player.data;
+          if (msg.t === 'music.player') {
+            if (msg.kind !== (a.role === 'editor' ? 'youtube' : 'audio')) throw new HttpError(403, 'Este enlace no puede activar ese reproductor.');
+            const next = msg.ready ? msg.kind : undefined;
+            if (next === 'youtube' && this.musicPeers().some(peer => peer.socket !== ws && peer.player === 'youtube')) {
+              this.music.sendTo({ socket: ws, session: a.session, role: a.role });
+              return;
+            }
+            if (a.musicPlayer !== next) {
+              a.musicPlayer = next; ws.serializeAttachment(a);
+              this.music.playerChanged();
+            }
+          } else if (a.musicPlayer) this.music.report(a.session, msg);
+          return;
+        }
+        const music = musicEditMessage.safeParse(parsed);
+        if (music.success) {
+          if (a.role !== 'editor') throw new HttpError(403, 'Solo los editores pueden controlar la música.');
+          const resolved = music.data.t === 'music.youtube' ? await youtubeTrack(music.data.url) : undefined;
+          if (ws.readyState === WebSocket.OPEN) this.music.edit(ws, music.data, this.state!.media, resolved);
+          return;
+        }
+        throw new HttpError(400, 'La orden de música no es válida.');
+      }
       const result = clientMessage.safeParse(parsed);
       if (!result.success) throw new HttpError(400, 'El cambio contiene campos o valores no válidos.');
       const msg = result.data;
@@ -196,6 +236,7 @@ export class Room extends DurableObject<Env> {
         if (!media) throw new HttpError(404, 'El archivo ya no está disponible.');
         if (msg.t === 'media.rename') commit({ t: 'media.rename', id: msg.id, name: msg.name }, msg.requestId);
         else {
+          if (this.music.references(msg.id)) throw new HttpError(409, 'El archivo está en la cola de música. Quita sus pistas antes de borrarlo.');
           if (mediaUsage(state.items, msg.id)) throw new HttpError(409, 'El archivo está en uso. Elimina sus elementos del escenario, incluidos los ocultos, antes de borrarlo.');
           // Removing the catalog entry and queuing byte deletion are one durable
           // transaction. New items, clipboard paste and undo cannot revive it.
@@ -307,6 +348,7 @@ export class Room extends DurableObject<Env> {
         if (state.items.length >= 500) throw new HttpError(409, 'Límite de 500 elementos alcanzado.');
         const media = state.media.find(m => m.id === msg.mediaId);
         if (!media) throw new HttpError(404, 'El archivo no está disponible.');
+        if (media.mime.startsWith('audio/')) throw new HttpError(400, 'Agrega este archivo desde la sección Música.');
         const base = { id: crypto.randomUUID(), mediaId: media.id, name: media.name,
           x: msg.x, y: msg.y, ...initialMediaSize(state.stage, media), rot: 0,
           opacity: 1, visible: true, locked: false, fit: 'contain' as const };
@@ -360,29 +402,37 @@ export class Room extends DurableObject<Env> {
 
   async webSocketClose(ws: WebSocket, code: number, reason: string) {
     if (ws.readyState !== WebSocket.CLOSED) ws.close(code === 1005 || code === 1006 ? 1000 : code, reason);
-    const session = (ws.deserializeAttachment() as Attachment).session;
+    const { session, musicPlayer } = ws.deserializeAttachment() as Attachment;
     if (session) {
       this.ctx.storage.sql.exec('DELETE FROM edit_history WHERE session=?', session);
       this.ctx.storage.sql.exec('DELETE FROM clipboard WHERE session=?', session);
     }
     this.presence();
+    if (musicPlayer) this.music.playerChanged(ws);
   }
-  async webSocketError(ws: WebSocket) { ws.close(1011, 'Conexión interrumpida'); this.presence(); }
+  async webSocketError(ws: WebSocket) {
+    ws.close(1011, 'Conexión interrumpida'); this.presence();
+    if ((ws.deserializeAttachment() as Attachment).musicPlayer) this.music.playerChanged(ws);
+  }
 
   private async upload(request: Request): Promise<Response> {
     const token = bearer(request);
     if (!token || await sha256(token) !== this.editorHash) throw new HttpError(403, 'Se requiere acceso de editor.');
     const size = Number(request.headers.get('Content-Length'));
     if (!Number.isInteger(size) || size < 1) throw new HttpError(411, 'El archivo debe indicar su tamaño.');
-    const declaredVideo = ['video/mp4', 'video/webm'].includes(request.headers.get('Content-Type') ?? '');
-    if (size > (declaredVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES)) {
+    const contentType = request.headers.get('Content-Type') ?? '';
+    const declaredAudio = audioTypes.some(type => type === contentType);
+    const declaredVideo = ['video/mp4', 'video/webm'].includes(contentType);
+    const maxSize = declaredAudio ? maxAudioBytes : declaredVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
+    if (size > maxSize) {
       // Drain without buffering so an in-flight HTTP upload receives the 413
       // response reliably through the local Worker/DO transport.
       await request.body?.pipeTo(new WritableStream());
-      throw new HttpError(413, declaredVideo ? 'El vídeo supera el límite de 50 MB.' : 'La imagen o GIF supera el límite de 25 MB.');
+      throw new HttpError(413, declaredAudio ? 'El audio supera el límite de 50 MB.' : declaredVideo ? 'El vídeo supera el límite de 50 MB.' : 'La imagen o GIF supera el límite de 25 MB.');
     }
-    const width = Number(request.headers.get('X-Image-Width')), height = Number(request.headers.get('X-Image-Height'));
-    if (![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 16384)) throw new HttpError(400, 'Dimensiones no válidas (máximo 16384 px).');
+    const width = declaredAudio ? 0 : Number(request.headers.get('X-Image-Width'));
+    const height = declaredAudio ? 0 : Number(request.headers.get('X-Image-Height'));
+    if (!declaredAudio && ![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 16384)) throw new HttpError(400, 'Dimensiones no válidas (máximo 16384 px).');
     let name: string;
     try { name = decodeURIComponent(request.headers.get('X-File-Name') ?? 'Imagen').trim().slice(0, 120); }
     catch { throw new HttpError(400, 'Nombre de archivo no válido.'); }
@@ -396,15 +446,15 @@ export class Room extends DurableObject<Env> {
     while (prefixLength < 4096) { const next = await reader.read(); if (next.done) break; chunks.push(next.value); prefixLength += next.value.length; }
     const prefix = new Uint8Array(prefixLength); let offset = 0;
     for (const chunk of chunks) { prefix.set(chunk, offset); offset += chunk.length; }
-    const mime = mediaMime(prefix);
-    if (!mime) return await rejectUpload(415, 'Usa un archivo PNG, JPG, WebP, GIF, MP4 o WebM válido.');
+    const mime = declaredAudio ? audioMime(prefix) : mediaMime(prefix);
+    if (!mime) return await rejectUpload(415, declaredAudio ? 'Usa un archivo MP3, WAV u OGG válido.' : 'Usa un archivo PNG, JPG, WebP, GIF, MP4 o WebM válido.');
     const isVideo = mime.startsWith('video/');
-    if (!isVideo && size > MAX_IMAGE_BYTES) {
+    if (!isVideo && !declaredAudio && size > MAX_IMAGE_BYTES) {
       return await rejectUpload(413, 'La imagen o GIF supera el límite de 25 MB.');
     }
-    const duration = isVideo ? Number(request.headers.get('X-Media-Duration')) : undefined;
-    if (isVideo && (!Number.isFinite(duration) || duration! <= 0 || duration! > 86400)) {
-      return await rejectUpload(400, 'El vídeo debe tener una duración válida de hasta 24 horas.');
+    const duration = isVideo || declaredAudio ? Number(request.headers.get('X-Media-Duration')) : undefined;
+    if (duration !== undefined && (!Number.isFinite(duration) || duration <= 0 || duration > 86400)) {
+      return await rejectUpload(400, `${declaredAudio ? 'El audio' : 'El vídeo'} debe tener una duración válida de hasta 24 horas.`);
     }
     this.ctx.storage.sql.exec('DELETE FROM uploads WHERE created_at < ?', Date.now() - 600_000);
     const pending = this.ctx.storage.sql.exec<{ count: number; bytes: number }>('SELECT COUNT(*) AS count, COALESCE(SUM(bytes),0) AS bytes FROM uploads').one();
@@ -425,7 +475,7 @@ export class Room extends DurableObject<Env> {
         finally { await reader.cancel().catch(() => {}); }
       })();
       await Promise.all([this.env.MEDIA.put(r2Key, stream.readable, { httpMetadata: { contentType: mime } }), pump]);
-      const media: MediaFile = { id, name: name || 'Archivo', mime, size, width, height, createdAt: Date.now(), ...(isVideo ? { duration } : {}) };
+      const media: MediaFile = { id, name: name || 'Archivo', mime, size, width, height, createdAt: Date.now(), ...(duration === undefined ? {} : { duration }) };
       this.commit({ t: 'media.add', media });
       return json(media, 201);
     } catch {

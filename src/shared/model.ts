@@ -1,4 +1,5 @@
 import type { DrawingPoint, DrawingStroke, SavedStroke } from './drawing';
+import type { MusicEditCommand, MusicSnapshot } from './music';
 
 export interface Stage { x: number; y: number; w: number; h: number }
 export interface BaseItem {
@@ -52,6 +53,7 @@ export interface RoomState {
 }
 export type Role = 'editor' | 'viewer';
 export type EditCommand =
+  | MusicEditCommand
   | { t: 'media.rename'; id: string; name: string }
   | { t: 'media.remove'; id: string }
   | { t: 'stage.resize'; w: number; h: number }
@@ -85,6 +87,7 @@ export type Operation =
   | { t: 'item.reorder'; ids: string[] }
   | { t: 'media.add'; media: MediaFile };
 export type ServerMessage =
+  | { t: 'music.state'; music: MusicSnapshot; requestId?: string }
   | { t: 'clipboard'; count: number; requestId?: string }
   | { t: 'history'; undo: number; redo: number }
   | { t: 'welcome' | 'state'; role: Role; state: RoomState; serverNow: number }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { applyOperation, type EditCommand, type ItemPatch, type Role, type RoomState, type ServerMessage } from '../shared/model';
+import type { MusicPlayerCommand, MusicSnapshot } from '../shared/music';
 
 export function useRoom(roomId: string, key: string) {
   const [state, setState] = useState<RoomState | null>(null);
@@ -15,6 +16,7 @@ export function useRoom(roomId: string, key: string) {
   const [clipboardCopied, setClipboardCopied] = useState(0);
   const [history, setHistory] = useState({ undo: 0, redo: 0 });
   const [serverOffset, setServerOffset] = useState(0);
+  const [music, setMusic] = useState<MusicSnapshot | null>(null);
   const socket = useRef<WebSocket | null>(null);
   const pendingIds = useRef(new Set<string>());
   const lastPreview = useRef(0);
@@ -33,7 +35,7 @@ export function useRoom(roomId: string, key: string) {
     let disposed = false, retry = 0, reconnect: ReturnType<typeof setTimeout> | undefined;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     const update = (value: RoomState | null) => { stateRef.current = value; setState(value); };
-    update(null); setPreviews({}); pendingIds.current.clear(); setPending(0);
+    update(null); setMusic(null); setPreviews({}); pendingIds.current.clear(); setPending(0);
     if (!/^[a-f0-9]{64}$/.test(key)) { setStatus('denied'); setError('Este enlace está incompleto. Solicita un enlace nuevo al administrador.'); return; }
     const connect = () => {
       if (disposed) return;
@@ -54,7 +56,7 @@ export function useRoom(roomId: string, key: string) {
         const msg = JSON.parse(event.data) as ServerMessage;
         if (msg.t === 'welcome' || msg.t === 'state') {
           setServerOffset(msg.serverNow - Date.now());
-          if (msg.t === 'welcome') { setHistory({ undo: 0, redo: 0 }); setClipboardCount(0); }
+          if (msg.t === 'welcome') { setMusic(null); setHistory({ undo: 0, redo: 0 }); setClipboardCount(0); }
           retry = 0; setStatus('connected'); if (msg.t === 'welcome') setError(''); setRole(msg.role); update(msg.state);
           pendingIds.current.clear(); setPending(0); setPreviews({});
         } else if (msg.t === 'op') {
@@ -74,6 +76,9 @@ export function useRoom(roomId: string, key: string) {
           const ids = msg.op.t === 'item.upsert' ? [msg.op.item.id] : msg.op.t === 'item.remove' ? [msg.op.id]
             : msg.op.t === 'items.change' ? [...msg.op.upserts.map(i => i.id), ...msg.op.removed] : [];
           if (ids.length) setPreviews(current => { const next = { ...current }; for (const id of ids) delete next[id]; return next; });
+        } else if (msg.t === 'music.state') {
+          if (msg.requestId && pendingIds.current.delete(msg.requestId)) setPending(pendingIds.current.size);
+          setMusic(msg.music);
         } else if (msg.t === 'clipboard') {
           setClipboardCount(msg.count);
           if (msg.requestId && pendingIds.current.has(msg.requestId)) {
@@ -121,6 +126,10 @@ export function useRoom(roomId: string, key: string) {
     return true;
   }, [status, role]);
 
+  const sendMusicPlayer = useCallback((command: MusicPlayerCommand) => {
+    if (socket.current?.readyState === WebSocket.OPEN && status === 'connected') socket.current.send(JSON.stringify(command));
+  }, [status]);
+
   const preview = useCallback((id: string, patch: ItemPatch) => {
     previewTimes.current[id] = Date.now();
     setPreviews(current => ({ ...current, [id]: patch }));
@@ -136,6 +145,7 @@ export function useRoom(roomId: string, key: string) {
   }, []);
   const clearPreviews = useCallback(() => setPreviews({}), []);
   const rendered = state?.items.map(item => ({ ...item, ...previews[item.id] })) ?? [];
-  return { state, role, status, error, setError, presence, pending, rendered, send, preview, previewMany, clearPreviews, lastAddedIds, history, clipboardCount, clipboardCopied, serverOffset, isPreviewing: Object.keys(previews).length > 0 };
+  return { state, role, status, error, setError, presence, pending, rendered, send, music, sendMusicPlayer,
+    preview, previewMany, clearPreviews, lastAddedIds, history, clipboardCount, clipboardCopied, serverOffset, isPreviewing: Object.keys(previews).length > 0 };
 }
 export type RoomConnection = ReturnType<typeof useRoom>;

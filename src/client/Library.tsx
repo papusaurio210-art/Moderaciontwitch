@@ -15,7 +15,8 @@ export function Library({ room, hidden, selectedMediaId, uploading, chooseFile }
   useEffect(() => { if (hidden) setDialog(null); }, [hidden]);
   const file = state.media.find(m => m.id === dialog?.id), used = file ? mediaUsage(state.items, file.id) : 0;
   useEffect(() => { if (dialog && !file) setDialog(null); }, [dialog, file]);
-  const files = filterMedia(state.media, state.items, query, kind, usage);
+  const visualMedia = state.media.filter(file => !file.mime.startsWith('audio/'));
+  const files = filterMedia(visualMedia, state.items, query, kind, usage);
   const bytes = state.media.reduce((n, m) => n + m.size, 0);
   const close = () => setDialog(null);
   return <div className="library-content" hidden={hidden}>
@@ -25,9 +26,9 @@ export function Library({ room, hidden, selectedMediaId, uploading, chooseFile }
     </select></label><label>Uso<select aria-label="Uso del archivo" value={usage} onChange={e => setUsage(e.target.value as typeof usage)}>
       <option value="all">Todos</option><option value="used">En uso</option><option value="unused">Sin uso</option>
     </select></label></div>
-    <div className="library-subtitle"><span>TUS ARCHIVOS</span><span>{files.length} / {state.media.length}</span></div>
+    <div className="library-subtitle"><span>TUS ARCHIVOS</span><span>{files.length} / {visualMedia.length}</span></div>
     <div className="media-list">
-      {!state.media.length ? <div className="empty-library"><span><ImageIcon size={24} strokeWidth={1.2} /></span><strong>Tu biblioteca, a tu manera</strong><p>Sube los gráficos de tu canal.<br />Estarán aquí cuando los necesites.</p></div>
+      {!visualMedia.length ? <div className="empty-library"><span><ImageIcon size={24} strokeWidth={1.2} /></span><strong>Tu biblioteca, a tu manera</strong><p>Sube los gráficos de tu canal.<br />Estarán aquí cuando los necesites.</p></div>
         : files.map(m => { const uses = mediaUsage(state.items, m.id); return <article key={m.id} className="library-entry" data-media-id={m.id}>
           <button className={`media-card ${selectedMediaId === m.id ? 'selected' : ''}`} title={`Añadir ${m.name} al escenario`}
             draggable={enabled} disabled={!enabled} onDragStart={e => e.dataTransfer.setData('application/overlay-media', m.id)}
@@ -38,7 +39,7 @@ export function Library({ room, hidden, selectedMediaId, uploading, chooseFile }
             <button aria-label={`Renombrar ${m.name}`} title="Renombrar archivo" disabled={!enabled || !!room.pending} onClick={() => { setName(m.name); setDialog({ id: m.id, mode: 'rename' }); }}><Pencil size={12} /></button>
             <button aria-label={`Eliminar archivo ${m.name}`} title="Eliminar archivo" disabled={!enabled || !!room.pending} onClick={() => setDialog({ id: m.id, mode: 'remove' })}><Trash2 size={12} /></button>
           </div></article>; })}
-      {!!state.media.length && !files.length && <div className="no-results"><p>No hay archivos con estos filtros.</p><button className="secondary-button" onClick={() => { setQuery(''); setKind('all'); setUsage('all'); }}>Limpiar filtros</button></div>}
+      {!!visualMedia.length && !files.length && <div className="no-results"><p>No hay archivos con estos filtros.</p><button className="secondary-button" onClick={() => { setQuery(''); setKind('all'); setUsage('all'); }}>Limpiar filtros</button></div>}
     </div>
     <div className="library-bottom"><div className="storage-line"><span>Almacenamiento</span><span>{(bytes / 1024 / 1024).toFixed(1)} / 500 MB</span></div><div className="storage-track"><i style={{ width: `${bytes / (500 * 1024 * 1024) * 100}%` }} /></div>
       <button className="secondary-button upload-button" onClick={chooseFile} disabled={!enabled || uploading}>{uploading ? <LoaderCircle size={15} className="spin" /> : <Upload size={15} />}{uploading ? 'Subiendo archivo…' : 'Subir archivos'}</button>

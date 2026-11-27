@@ -32,6 +32,19 @@ export const itemPatch = z.object({ ...geometry,
 }).partial().strict().refine(p => Object.keys(p).length > 0);
 const ids = z.array(id).min(1).max(500).refine(ids => new Set(ids).size === ids.length);
 const requestId = z.string().max(80).optional();
+export const musicEditMessage = z.discriminatedUnion('t', [
+  z.object({ t: z.literal('music.enqueue'), mediaId: id, requestId }).strict(),
+  z.object({ t: z.literal('music.youtube'), url: z.string().trim().min(1).max(2048), requestId }).strict(),
+  z.object({ t: z.literal('music.remove'), id, requestId }).strict(),
+  z.object({ t: z.literal('music.move'), id, direction: z.union([z.literal(-1), z.literal(1)]), requestId }).strict(),
+  z.object({ t: z.literal('music.control'), action: z.enum(['play', 'pause', 'skip', 'retry']), run: id.optional(), requestId }).strict(),
+  z.object({ t: z.literal('music.volume'), volume: z.number().min(0).max(1), requestId }).strict(),
+]);
+export const musicPlayerMessage = z.discriminatedUnion('t', [
+  z.object({ t: z.literal('music.player'), kind: z.enum(['audio', 'youtube']), ready: z.boolean() }).strict(),
+  z.object({ t: z.literal('music.report'), run: id, phase: z.enum(['playing','buffering','paused','blocked','ended','failed']),
+    position: z.number().min(0).max(86400).optional(), code: z.number().int().min(0).max(1000).optional() }).strict(),
+]);
 export const clientMessage = z.discriminatedUnion('t', [
   z.object({ t: z.literal('media.rename'), id, name: z.string().trim().min(1).max(120), requestId }).strict(),
   z.object({ t: z.literal('media.remove'), id, requestId }).strict(),
@@ -67,6 +80,17 @@ export const clientMessage = z.discriminatedUnion('t', [
 export const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 export const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 export const MAX_ROOM_BYTES = 500 * 1024 * 1024;
+export function audioMime(bytes: Uint8Array): string | null {
+  const ascii = (start: number, end: number) => String.fromCharCode(...bytes.slice(start, end));
+  if (bytes.length >= 44 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WAVE' && ascii(12, 16) === 'fmt ') return 'audio/wav';
+  if (bytes.length >= 36 && ascii(0, 4) === 'OggS' && bytes[4] === 0 && bytes[26] > 0) {
+    const start = 27 + bytes[26];
+    if (ascii(start, start + 8) === 'OpusHead' || (bytes[start] === 1 && ascii(start + 1, start + 7) === 'vorbis')) return 'audio/ogg';
+  }
+  if (bytes.length >= 10 && (ascii(0, 3) === 'ID3' || (bytes[0] === 255 && (bytes[1] & 0xe0) === 0xe0
+    && (bytes[1] & 0x18) !== 8 && (bytes[1] & 6) === 2 && (bytes[2] & 0xf0) !== 0xf0 && (bytes[2] & 12) !== 12))) return 'audio/mpeg';
+  return null;
+}
 export function imageMime(bytes: Uint8Array): string | null {
   const ascii = (start: number, end: number) => String.fromCharCode(...bytes.slice(start, end));
   if (bytes.length >= 24 && [137, 80, 78, 71, 13, 10, 26, 10].every((b, i) => bytes[i] === b)

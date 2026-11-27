@@ -1,0 +1,40 @@
+.music-workspace {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 26px clamp(18px, 3vw, 42px) 40px;
+}
+.music-workspace-heading, .music-layout { max-width: 1220px; margin-inline: auto; }
+.music-workspace-heading h1 { display: flex; align-items: center; gap: 10px; margin: 0 0 20px; font-size: 24px; }
+.music-workspace-heading svg { color: #a78bfa; }
+.music-layout { display: grid; grid-template-columns: minmax(285px, 1.2fr) minmax(240px, 1fr); gap: 16px; }
+.music-column { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.music-card { padding: 17px; background: #191c24; border: 1px solid #303443; border-radius: 10px; }
+.music-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 15px; }
+.music-section-heading h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.music-section-heading > span { color: #b5a6d2; font-size: 11px; text-align: right; }
+.music-status { border-radius: 20px; background: #2a2440; padding: 4px 8px; }
+.music-current { display: flex; align-items: center; min-width: 0; gap: 12px; margin-bottom: 16px; }
+.music-current svg { flex: none; color: #b49bf4; }
+.music-current strong, .music-row strong { overflow-wrap: anywhere; font-size: 13px; font-weight: 600; }
+.music-current small, .music-row small { display: block; font-size: 11px; margin-top: 4px; color: #9aa5bb; }
+.music-transport { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.music-transport button, .music-card > button { flex-shrink: 0; }
+.music-volume { display: inline-flex; align-items: center; gap: 6px; color: #b1bdd1; font-size: 11px; }
+.music-volume input { width: 82px; padding: 0; margin: 0; accent-color: #a78bfa; }
+.music-volume output { min-width: 3ch; font-variant-numeric: tabular-nums; }
+.music-issue { color: #f5c389; font-size: 12px; margin: 16px 0 0; line-height: 1.5; }
+.music-help, .music-empty { color: #9ca7ba; font-size: 12px; line-height: 1.5; margin: 10px 0 0; }
+.music-list { list-style: none; padding: 0; margin: 0; max-height: 420px; overflow: auto; }
+.music-help + .music-list { margin-top: 10px; }
+.music-row { display: flex; gap: 8px; justify-content: space-between; align-items: center; padding: 9px 0; border-top: 1px solid #2c3140; }
+.music-row-actions { display: flex; align-items: center; flex-shrink: 0; }
+.music-row-actions .icon-button { width: 27px; height: 29px; }
+.music-link { display: flex; align-items: flex-end; gap: 8px; margin-bottom: 12px; }
+.music-link button { min-height: 34px; }
+.music-field { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 6px; font-size: 11px; color: #b1bdd1; }
+.music-field input { width: 100%; min-height: 34px; padding: 6px 10px; }
+.music-youtube-live { margin-top: 12px; }
+.music-youtube-frame { aspect-ratio: 16 / 9; min-height: 200px; background: #100f16; }
+.music-youtube-frame iframe { display: block; width: 100%; height: 100%; min-height: 200px; border: 0; }
+.music-youtube-live button { margin-top: 8px; }
