@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { existsSync } from 'node:fs';
 import { createRoom, overlayUrl, panelUrl, socketRequest } from './helpers';
+import type { ServerMessage } from '../../src/shared/model';
 
 test.use({ launchOptions: {
   executablePath: process.env.CHROMIUM_PATH || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
@@ -225,7 +226,15 @@ test('keeps a playing YouTube track when the host tab is hidden', async ({ page,
   await expect(page.getByText('Sonando', { exact: true })).toBeVisible();
 });
 
-test('shows a new title lookup attempt even when the retry cannot resolve the title', async ({ page, request }) => {
+test('allows a title retry without showing technical details in the queue', async ({ page, request }) => {
+  const titleStates: string[] = [];
+  page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
+    if (typeof payload !== 'string' || !payload.startsWith('{')) return;
+    const message = JSON.parse(payload) as ServerMessage;
+    if (message.t !== 'music.state') return;
+    const track = message.music.queue[0];
+    if (track?.kind === 'youtube') titleStates.push(track.titleStatus ?? 'pending');
+  }));
   const room = await createRoom(request);
   await page.goto(panelUrl(room));
   await openMusic(page);
@@ -233,8 +242,10 @@ test('shows a new title lookup attempt even when the retry cannot resolve the ti
   await page.getByRole('button', { name: 'Añadir', exact: true }).click();
 
   const queue = page.getByRole('region', { name: 'Cola' });
-  await expect(queue.getByRole('status')).toContainText('Intento 1');
-  await queue.getByRole('button', { name: 'Reintentar título' }).click();
-  await expect(queue.getByRole('status')).toContainText('Intento 2');
   await expect(queue.getByText('Título no disponible', { exact: true })).toBeVisible();
+  const before = titleStates.length;
+  await queue.getByRole('button', { name: 'Reintentar título' }).click();
+  await expect.poll(() => titleStates.slice(before)).toEqual(expect.arrayContaining(['pending', 'unavailable']));
+  await expect(queue.getByText('Título no disponible', { exact: true })).toBeVisible();
+  await expect(queue).not.toContainText(/Intento \d+|El Worker no recibió/);
 });

@@ -3,10 +3,8 @@ export const audioTypes = ['audio/mpeg', 'audio/wav', 'audio/ogg'] as const;
 export const maxAudioBytes = 50 * 1024 * 1024;
 
 export type MusicKind = 'audio' | 'youtube';
-export type YouTubeTitleIssue = 'missing-key' | 'invalid-key' | 'disabled-api' | 'restricted-key' | 'quota' | 'unavailable' | 'request';
 export type MusicTrack = { id: string; title: string; resumeAt: number } & (
-  { kind: 'audio'; mediaId: string; duration?: number } | { kind: 'youtube'; videoId: string; titleUnavailable?: boolean;
-    titleIssue?: YouTubeTitleIssue; titleDetail?: string; titleAttempts?: number });
+  { kind: 'audio'; mediaId: string; duration?: number } | { kind: 'youtube'; videoId: string; titleStatus?: 'unavailable' });
 export type MusicPhase = 'waiting' | 'paused' | 'loading' | 'playing' | 'blocked';
 export interface MusicPlaybackCommand { id: string; action: 'play' | 'pause' }
 export interface MusicPlayback {
@@ -49,22 +47,7 @@ export function hasMusicTitle(track: MusicTrack) {
 
 export function musicTitle(track: MusicTrack) {
   if (track.kind === 'audio' || hasMusicTitle(track)) return track.title;
-  return track.titleUnavailable ? 'Título no disponible' : 'Buscando título…';
-}
-
-const titleIssues: Record<YouTubeTitleIssue, string> = {
-  'missing-key': 'Falta configurar la clave de YouTube en el Worker.',
-  'invalid-key': 'Google rechazó la clave de YouTube como inválida.',
-  'disabled-api': 'YouTube Data API v3 no está habilitada en el proyecto de la clave.',
-  'restricted-key': 'Las restricciones de la clave impiden esta consulta desde Cloudflare.',
-  quota: 'Se alcanzó la cuota de YouTube Data API.',
-  unavailable: 'La API no devolvió datos para este video.',
-  request: 'No se pudo consultar el título en YouTube.',
-};
-
-export function musicTitleIssue(track: MusicTrack) {
-  if (track.kind !== 'youtube' || !track.titleIssue) return undefined;
-  return [titleIssues[track.titleIssue], track.titleDetail, track.titleAttempts ? `Intento ${track.titleAttempts}` : undefined].filter(Boolean).join(' · ');
+  return track.titleStatus === 'unavailable' ? 'Título no disponible' : 'Buscando título…';
 }
 
 export function musicPosition(playback: MusicPlayback, now: number) {

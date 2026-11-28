@@ -10,6 +10,7 @@ type Report = Extract<z.infer<typeof musicPlayerMessage>, { t: 'music.report' }>
 type PlayerTitle = Extract<z.infer<typeof musicPlayerMessage>, { t: 'music.player-title' }>;
 type Current = MusicPlayback & { session: string | null; blockedCode?: number };
 type State = Pick<MusicSnapshot, 'queue' | 'requested' | 'volume' | 'issue'> & { current: Current | null };
+type YouTubeTrack = Extract<MusicTrack, { kind: 'youtube' }>;
 export interface MusicPeer { socket: WebSocket; role: Role; session: string; player?: MusicKind }
 
 const initial: State = { queue: [], current: null, requested: false, volume: .65, issue: '' };
@@ -17,6 +18,11 @@ const youtubeFailures: Record<number, string> = {
   2: 'el enlace no es válido', 5: 'YouTube no pudo reproducir el video', 100: 'el video es privado o ya no está disponible',
   101: 'el video tiene deshabilitada la reproducción insertada', 150: 'el video tiene deshabilitada la reproducción insertada',
 };
+
+function withTitle(track: YouTubeTrack, title = '', titleStatus?: YouTubeTrack['titleStatus']): YouTubeTrack {
+  const { id, kind, videoId, resumeAt } = track;
+  return { id, kind, videoId, resumeAt, title, titleStatus };
+}
 
 export class MusicRoom {
   private state: State;
@@ -76,16 +82,15 @@ export class MusicRoom {
   async refreshYouTubeTitles() {
     const { queue, current } = this.state;
     const ids = [...new Set([...queue, ...(current ? [current.track] : [])].flatMap(track =>
-      track.kind === 'youtube' && !hasMusicTitle(track) && !track.titleIssue && !this.titlesInFlight.has(track.videoId) ? [track.videoId] : []))];
+      track.kind === 'youtube' && !hasMusicTitle(track) && !track.titleStatus && !this.titlesInFlight.has(track.videoId) ? [track.videoId] : []))];
     if (!ids.length) return;
     for (const id of ids) this.titlesInFlight.add(id);
     try {
       const titles = await lookupYouTubeTitles(ids, this.youtubeApiKey);
       const next = this.updateTracks(this.state, track => {
         if (track.kind !== 'youtube' || hasMusicTitle(track) || !titles.has(track.videoId)) return track;
-        const result = titles.get(track.videoId)!;
-        return 'title' in result ? { ...track, title: result.title, titleUnavailable: undefined, titleIssue: undefined, titleDetail: undefined, titleAttempts: undefined }
-          : { ...track, title: '', titleUnavailable: true, titleIssue: result.issue, titleDetail: result.detail, titleAttempts: (track.titleAttempts ?? 0) + 1 };
+        const title = titles.get(track.videoId);
+        return title ? withTitle(track, title) : withTitle(track, '', 'unavailable');
       });
       if (next !== this.state) this.save(next);
     } finally {
@@ -97,7 +102,7 @@ export class MusicRoom {
     const current = this.state.current;
     if (!current || current.session !== session || current.run !== run || current.track.kind !== 'youtube' || current.track.videoId !== videoId) return;
     const next = this.updateTracks(this.state, track => track.kind === 'youtube' && track.videoId === videoId && !hasMusicTitle(track)
-      ? { ...track, title, titleUnavailable: undefined, titleIssue: undefined, titleDetail: undefined, titleAttempts: undefined } : track);
+      ? withTitle(track, title) : track);
     if (next !== this.state) this.save(next);
   }
 
@@ -168,7 +173,7 @@ export class MusicRoom {
         const track = [state.current?.track, ...state.queue].find(track => track?.id === msg.id);
         if (track?.kind !== 'youtube') throw new HttpError(404, 'La pista de YouTube ya no está en la cola.');
         next = this.updateTracks(state, item => item.kind === 'youtube' && item.videoId === track.videoId && !hasMusicTitle(item)
-          ? { ...item, titleUnavailable: undefined, titleIssue: undefined, titleDetail: undefined, titleAttempts: item.titleAttempts ?? 0 } : item);
+          ? withTitle(item) : item);
         break;
       }
       case 'music.move':

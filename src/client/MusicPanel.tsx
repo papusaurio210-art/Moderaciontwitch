@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowDown, ArrowUp, Headphones, Link2, Music2, Pause, Play, Plus, SkipForward, Trash2, Upload } from 'lucide-react';
-import { hasMusicTitle, musicPosition, musicTitle, musicTitleIssue, youtubeVideoId, type MusicPlayback, type MusicTrack } from '../shared/music';
+import { musicPosition, musicTitle, youtubeVideoId, type MusicPlayback, type MusicTrack } from '../shared/music';
 import { audioFileAccept, uploadAudio } from './audio-upload';
 import type { RoomConnection } from './useRoom';
 import { loadYouTube, YouTubeMusic, type YouTubeApi } from './YouTubeMusic';
@@ -95,10 +95,8 @@ export function MusicPanel({ room, editorKey }: { room: RoomConnection; editorKe
   const isInQueue = (mediaId: string) => [current?.track, ...queue].some(track => track?.kind === 'audio' && track.mediaId === mediaId);
   const status = current ? phaseLabels[current.phase] : music?.requested ? queue.length ? 'En espera de reproductor' : 'En espera de pistas' : 'En pausa';
   const waitingFor = (track: MusicTrack) => !music?.available[track.kind];
-  const retryTitle = (track: MusicTrack) => track.kind === 'youtube' && !hasMusicTitle(track) &&
-    (track.titleUnavailable || track.titleAttempts !== undefined) &&
-    <button className="secondary-button" disabled={busy || !track.titleUnavailable}
-      onClick={() => room.send({ t: 'music.youtube-title', id: track.id })}>{track.titleUnavailable ? 'Reintentar título' : 'Buscando título…'}</button>;
+  const retryTitle = (track: MusicTrack) => track.kind === 'youtube' && track.titleStatus === 'unavailable' &&
+    <button className="secondary-button" disabled={busy} onClick={() => room.send({ t: 'music.youtube-title', id: track.id })}>Reintentar título</button>;
 
   return <main className="music-workspace">
     <div className="music-workspace-heading"><h1><Music2 size={23} />Música</h1></div>
@@ -109,7 +107,6 @@ export function MusicPanel({ room, editorKey }: { room: RoomConnection; editorKe
           <div className="music-current"><Headphones size={24} /><div>
             <strong>{current ? musicTitle(current.track) : 'Ninguna pista seleccionada'}</strong>
             {current && <small>{trackKind[current.track.kind]} · <TrackTime playback={current} serverOffset={room.serverOffset} /></small>}
-            {current?.track.kind === 'youtube' && <small role="status">{musicTitleIssue(current.track)}</small>}
           </div></div>
           <div className="music-transport">
             {music?.requested ? <button className="secondary-button" disabled={busy} onClick={() => room.send({ t: 'music.control', action: 'pause' })}><Pause size={15} />Pausar música</button>
@@ -127,8 +124,7 @@ export function MusicPanel({ room, editorKey }: { room: RoomConnection; editorKe
           <div className="music-section-heading"><h2 id="music-queue-title">Cola</h2><span>{queue.length} {queue.length === 1 ? 'pista' : 'pistas'}</span></div>
           {!queue.length ? <p className="music-empty">Aquí aparecerán los archivos y enlaces añadidos.</p> : <ol className="music-list">
             {queue.map((track, index) => <li key={track.id} className="music-row">
-              <div><strong>{musicTitle(track)}</strong><small>{trackKind[track.kind]}{waitingFor(track) && ' · En espera de reproductor'}</small>
-                {track.kind === 'youtube' && <small role="status">{musicTitleIssue(track)}</small>}</div>
+              <div><strong>{musicTitle(track)}</strong><small>{trackKind[track.kind]}{waitingFor(track) && ' · En espera de reproductor'}</small></div>
               <div className="music-row-actions">
                 {retryTitle(track)}
                 <button className="icon-button" title="Subir en la cola" aria-label={`Subir ${musicTitle(track)} en la cola`} disabled={busy || index === 0}
