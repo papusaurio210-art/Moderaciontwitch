@@ -224,3 +224,17 @@ test('keeps a playing YouTube track when the host tab is hidden', async ({ page,
   await expect.poll(playerState).toEqual({ video: 'dQw4w9WgXcQ', plays: 1, pauses: 0 });
   await expect(page.getByText('Sonando', { exact: true })).toBeVisible();
 });
+
+test('shows a new title lookup attempt even when the retry cannot resolve the title', async ({ page, request }) => {
+  const room = await createRoom(request);
+  await page.goto(panelUrl(room));
+  await openMusic(page);
+  await page.getByRole('textbox', { name: 'Enlace de un video' }).fill('https://youtu.be/___________');
+  await page.getByRole('button', { name: 'Añadir', exact: true }).click();
+
+  const queue = page.getByRole('region', { name: 'Cola' });
+  await expect(queue.getByRole('status')).toContainText('Intento 1');
+  await queue.getByRole('button', { name: 'Reintentar título' }).click();
+  await expect(queue.getByRole('status')).toContainText('Intento 2');
+  await expect(queue.getByText('Título no disponible', { exact: true })).toBeVisible();
+});

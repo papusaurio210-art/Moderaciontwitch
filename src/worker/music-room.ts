@@ -84,8 +84,8 @@ export class MusicRoom {
       const next = this.updateTracks(this.state, track => {
         if (track.kind !== 'youtube' || hasMusicTitle(track) || !titles.has(track.videoId)) return track;
         const result = titles.get(track.videoId)!;
-        return 'title' in result ? { ...track, title: result.title, titleUnavailable: undefined, titleIssue: undefined }
-          : { ...track, title: '', titleUnavailable: true, titleIssue: result.issue };
+        return 'title' in result ? { ...track, title: result.title, titleUnavailable: undefined, titleIssue: undefined, titleDetail: undefined, titleAttempts: undefined }
+          : { ...track, title: '', titleUnavailable: true, titleIssue: result.issue, titleDetail: result.detail, titleAttempts: (track.titleAttempts ?? 0) + 1 };
       });
       if (next !== this.state) this.save(next);
     } finally {
@@ -97,7 +97,7 @@ export class MusicRoom {
     const current = this.state.current;
     if (!current || current.session !== session || current.run !== run || current.track.kind !== 'youtube' || current.track.videoId !== videoId) return;
     const next = this.updateTracks(this.state, track => track.kind === 'youtube' && track.videoId === videoId && !hasMusicTitle(track)
-      ? { ...track, title, titleUnavailable: undefined, titleIssue: undefined } : track);
+      ? { ...track, title, titleUnavailable: undefined, titleIssue: undefined, titleDetail: undefined, titleAttempts: undefined } : track);
     if (next !== this.state) this.save(next);
   }
 
@@ -168,7 +168,7 @@ export class MusicRoom {
         const track = [state.current?.track, ...state.queue].find(track => track?.id === msg.id);
         if (track?.kind !== 'youtube') throw new HttpError(404, 'La pista de YouTube ya no está en la cola.');
         next = this.updateTracks(state, item => item.kind === 'youtube' && item.videoId === track.videoId && !hasMusicTitle(item)
-          ? { ...item, titleUnavailable: undefined, titleIssue: undefined } : item);
+          ? { ...item, titleUnavailable: undefined, titleIssue: undefined, titleDetail: undefined, titleAttempts: item.titleAttempts ?? 0 } : item);
         break;
       }
       case 'music.move':

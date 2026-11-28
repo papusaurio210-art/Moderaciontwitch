@@ -5,7 +5,8 @@ export const maxAudioBytes = 50 * 1024 * 1024;
 export type MusicKind = 'audio' | 'youtube';
 export type YouTubeTitleIssue = 'missing-key' | 'invalid-key' | 'disabled-api' | 'restricted-key' | 'quota' | 'unavailable' | 'request';
 export type MusicTrack = { id: string; title: string; resumeAt: number } & (
-  { kind: 'audio'; mediaId: string; duration?: number } | { kind: 'youtube'; videoId: string; titleUnavailable?: boolean; titleIssue?: YouTubeTitleIssue });
+  { kind: 'audio'; mediaId: string; duration?: number } | { kind: 'youtube'; videoId: string; titleUnavailable?: boolean;
+    titleIssue?: YouTubeTitleIssue; titleDetail?: string; titleAttempts?: number });
 export type MusicPhase = 'waiting' | 'paused' | 'loading' | 'playing' | 'blocked';
 export interface MusicPlaybackCommand { id: string; action: 'play' | 'pause' }
 export interface MusicPlayback {
@@ -58,11 +59,12 @@ const titleIssues: Record<YouTubeTitleIssue, string> = {
   'restricted-key': 'Las restricciones de la clave impiden esta consulta desde Cloudflare.',
   quota: 'Se alcanzó la cuota de YouTube Data API.',
   unavailable: 'La API no devolvió datos para este video.',
-  request: 'No se pudo consultar el título en YouTube. Puedes reintentar.',
+  request: 'No se pudo consultar el título en YouTube.',
 };
 
 export function musicTitleIssue(track: MusicTrack) {
-  return track.kind === 'youtube' && track.titleIssue ? titleIssues[track.titleIssue] : undefined;
+  if (track.kind !== 'youtube' || !track.titleIssue) return undefined;
+  return [titleIssues[track.titleIssue], track.titleDetail, track.titleAttempts ? `Intento ${track.titleAttempts}` : undefined].filter(Boolean).join(' · ');
 }
 
 export function musicPosition(playback: MusicPlayback, now: number) {

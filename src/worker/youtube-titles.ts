@@ -1,26 +1,36 @@
 import type { YouTubeTitleIssue } from '../shared/music';
 
 const normalizeTitle = (value: unknown) => typeof value === 'string' ? value.trim().slice(0, 180) || undefined : undefined;
-type TitleResult = { title: string } | { issue: YouTubeTitleIssue };
-type Metadata = { data: unknown } | { issue: YouTubeTitleIssue };
+type TitleFailure = { issue: YouTubeTitleIssue; detail?: string };
+type TitleResult = { title: string } | TitleFailure;
+type Metadata = { data: unknown } | TitleFailure;
 
-function googleIssue(data: unknown, status: number): YouTubeTitleIssue {
-  const error = (data as { error?: { errors?: { reason?: string }[]; details?: { reason?: string }[] } } | undefined)?.error;
-  const reasons = new Set([...(error?.errors ?? []), ...(error?.details ?? [])].map(entry => entry.reason));
-  if (status === 429 || ['quotaExceeded', 'dailyLimitExceeded', 'rateLimitExceeded', 'RATE_LIMIT_EXCEEDED', 'QUOTA_EXCEEDED'].some(r => reasons.has(r))) return 'quota';
-  if (reasons.has('API_KEY_INVALID') || reasons.has('keyInvalid')) return 'invalid-key';
-  if (reasons.has('SERVICE_DISABLED') || reasons.has('accessNotConfigured')) return 'disabled-api';
-  if ([...reasons].some(reason => reason?.startsWith('API_KEY_') && reason.endsWith('_BLOCKED')) || reasons.has('ipRefererBlocked')) return 'restricted-key';
+function googleIssue(reasons: string[], status: number): YouTubeTitleIssue {
+  if (status === 429 || ['quotaExceeded', 'dailyLimitExceeded', 'rateLimitExceeded', 'RATE_LIMIT_EXCEEDED', 'QUOTA_EXCEEDED'].some(reason => reasons.includes(reason))) return 'quota';
+  if (reasons.includes('API_KEY_INVALID') || reasons.includes('keyInvalid')) return 'invalid-key';
+  if (reasons.includes('SERVICE_DISABLED') || reasons.includes('accessNotConfigured')) return 'disabled-api';
+  if (reasons.some(reason => reason.startsWith('API_KEY_') && reason.endsWith('_BLOCKED')) || reasons.includes('ipRefererBlocked')) return 'restricted-key';
   return 'request';
 }
 
+function googleFailure(data: unknown, status: number): TitleFailure {
+  const error = (data as { error?: { errors?: { reason?: unknown }[]; details?: { reason?: unknown }[]; status?: unknown } } | undefined)?.error;
+  const entries = [error?.details, error?.errors].flatMap(value => Array.isArray(value) ? value : []);
+  const reasons = [...entries.map(entry => entry?.reason), error?.status].filter((reason): reason is string =>
+    typeof reason === 'string' && /^[A-Za-z][A-Za-z0-9_]{1,63}$/.test(reason) && !/^(AIza|ya29)/.test(reason));
+  return { issue: googleIssue(reasons, status), detail: `HTTP ${status}${reasons.length ? ` (${reasons[0]})` : ''}` };
+}
+
 async function metadata(url: URL, headers?: HeadersInit): Promise<Metadata> {
+  const signal = AbortSignal.timeout(3500);
   try {
-    const response = await fetch(url, { headers, signal: AbortSignal.timeout(3500), redirect: 'error' });
+    const response = await fetch(url, { headers, signal, redirect: 'error' });
     const data: unknown = await response.json().catch(() => undefined);
-    return response.ok && data ? { data } : { issue: googleIssue(data, response.status) };
-  } catch { /* A metadata failure should leave the track available to play. */ }
-  return { issue: 'request' };
+    if (signal.aborted) return { issue: 'request', detail: 'Se agotó el tiempo de espera de YouTube.' };
+    return response.ok && data ? { data } : googleFailure(data, response.status);
+  } catch {
+    return { issue: 'request', detail: signal.aborted ? 'Se agotó el tiempo de espera de YouTube.' : 'El Worker no recibió una respuesta de YouTube.' };
+  }
 }
 
 export async function lookupYouTubeTitles(videoIds: string[], key?: string) {

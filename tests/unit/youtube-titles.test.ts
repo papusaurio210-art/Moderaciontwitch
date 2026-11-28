@@ -35,7 +35,14 @@ it('preserves the API restriction diagnosis when the fallback fails', async () =
     return Response.json({ error: { details: [{ reason: 'API_KEY_HTTP_REFERRER_BLOCKED' }] } }, { status: 403 });
   }));
   const titles = await lookupYouTubeTitles([valley], ` ${apiKey}\n`);
-  expect(titles.get(valley)).toEqual({ issue: 'restricted-key' });
+  expect(titles.get(valley)).toEqual({ issue: 'restricted-key', detail: 'HTTP 403 (API_KEY_HTTP_REFERRER_BLOCKED)' });
+});
+
+it('keeps the Google status and reason without exposing the provider message', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: URL) => url.hostname === 'www.googleapis.com'
+    ? Response.json({ error: { status: 'INVALID_ARGUMENT', message: 'Texto del proveedor que no debe mostrarse' } }, { status: 400 })
+    : new Response(null, { status: 403 })));
+  expect((await lookupYouTubeTitles([valley], apiKey)).get(valley)).toEqual({ issue: 'request', detail: 'HTTP 400 (INVALID_ARGUMENT)' });
 });
 
 it('updates both existing queued and current tracks without replacing newer playback state', async () => {
