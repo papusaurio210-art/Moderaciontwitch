@@ -134,6 +134,20 @@ test('defers YouTube while the host is offline and advances through both players
   await expect(obs.locator('audio')).toHaveCount(0);
   await expect(page.getByText('Activo en otro panel', { exact: true })).toBeVisible();
 
+  const iframe = await host.getByTitle('Reproductor de YouTube').elementHandle();
+  expect(iframe).not.toBeNull();
+  await page.getByRole('button', { name: 'Pausar música' }).click();
+  await expect(host.getByRole('region', { name: 'Reproducción' })).toContainText('En pausa');
+  await expect(host.getByRole('region', { name: 'Reproducción' })).toContainText('0:01');
+  await expect(host.getByTitle('Reproductor de YouTube')).toBeVisible();
+  await expect.poll(() => host.evaluate(() => (window as unknown as { testYouTube: { pauses: number } }).testYouTube.pauses)).toBe(1);
+  expect(await iframe!.evaluate(frame => frame.isConnected)).toBe(true);
+  await page.getByRole('button', { name: 'Reproducir música' }).click();
+  await expect(host.getByText('Sonando', { exact: true })).toBeVisible();
+  await expect.poll(() => host.evaluate(() => (window as unknown as { testYouTube: { plays: number } }).testYouTube.plays)).toBe(2);
+  expect(await iframe!.evaluate(frame => frame.isConnected)).toBe(true);
+  await iframe!.dispose();
+
   await host.getByRole('slider', { name: 'Volumen de música' }).fill('27');
   await expect(page.getByRole('slider', { name: 'Volumen de música' })).toHaveValue('27');
   await expect.poll(() => host.evaluate(() => (window as unknown as { testYouTube: { volume: number } }).testYouTube.volume)).toBe(27);

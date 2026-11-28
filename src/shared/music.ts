@@ -4,10 +4,10 @@ export const maxAudioBytes = 50 * 1024 * 1024;
 
 export type MusicKind = 'audio' | 'youtube';
 export type MusicTrack = { id: string; title: string; resumeAt: number } & (
-  { kind: 'audio'; mediaId: string; duration?: number } | { kind: 'youtube'; videoId: string });
+  { kind: 'audio'; mediaId: string; duration?: number } | { kind: 'youtube'; videoId: string; titleUnavailable?: boolean });
 export type MusicPhase = 'waiting' | 'paused' | 'loading' | 'playing' | 'blocked';
 export interface MusicPlayback {
-  track: MusicTrack; run: string; phase: MusicPhase; position: number; startedAt: number | null;
+  track: MusicTrack; run: string; playerInstance?: string; phase: MusicPhase; position: number; startedAt: number | null;
 }
 export interface MusicSnapshot {
   queue: MusicTrack[]; current: MusicPlayback | null; requested: boolean; volume: number; issue: string;
@@ -17,6 +17,7 @@ export interface MusicSnapshot {
 export type MusicEditCommand =
   | { t: 'music.enqueue'; mediaId: string }
   | { t: 'music.youtube'; url: string }
+  | { t: 'music.youtube-title'; id: string }
   | { t: 'music.remove'; id: string }
   | { t: 'music.move'; id: string; direction: -1 | 1 }
   | { t: 'music.control'; action: 'play' | 'pause' | 'skip' | 'retry'; run?: string }
@@ -35,6 +36,15 @@ export function youtubeVideoId(link: string): string | null {
     id = url.pathname === '/watch' ? url.searchParams.get('v') : url.pathname.match(/^\/(?:shorts|embed|live)\/([^/]+)\/?$/)?.[1] ?? null;
   }
   return id && /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
+}
+
+export function hasMusicTitle(track: MusicTrack) {
+  return !!track.title && (track.kind === 'audio' || track.title !== `YouTube · ${track.videoId}`);
+}
+
+export function musicTitle(track: MusicTrack) {
+  if (track.kind === 'audio' || hasMusicTitle(track)) return track.title;
+  return track.titleUnavailable ? 'Título no disponible' : 'Buscando título…';
 }
 
 export function musicPosition(playback: MusicPlayback, now: number) {

@@ -12,7 +12,7 @@ import { maxDrawingBytes, maxDrawingLayers, shapeFromDrag } from '../shared/draw
 import { audioTypes, maxAudioBytes, type MusicKind } from '../shared/music';
 import { bearer, HttpError, json, smallJson } from './http';
 import { audioMime, clientMessage, mediaMime, musicEditMessage, musicPlayerMessage, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, MAX_ROOM_BYTES } from './validation';
-import { MusicRoom, youtubeTrack, type MusicPeer } from './music-room';
+import { MusicRoom, type MusicPeer } from './music-room';
 
 interface Attachment { session: string; role: Role | null; deadline: number; windowStart: number; messages: number; musicPlayer?: MusicKind }
 
@@ -33,7 +33,7 @@ export class Room extends DurableObject<Env> {
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS media_deletions (id TEXT PRIMARY KEY, attempts INTEGER NOT NULL, next_attempt INTEGER NOT NULL)');
     const row = ctx.storage.sql.exec<{ state: string; editor_hash: string; viewer_hash: string }>('SELECT state, editor_hash, viewer_hash FROM room WHERE id=1').toArray()[0];
     if (row) { this.state = JSON.parse(row.state); this.editorHash = row.editor_hash; this.viewerHash = row.viewer_hash; }
-    this.music = new MusicRoom(ctx.storage.sql, () => this.musicPeers(), (ws, msg) => this.send(ws, msg));
+    this.music = new MusicRoom(ctx.storage.sql, () => this.musicPeers(), (ws, msg) => this.send(ws, msg), env.YOUTUBE_API_KEY);
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
     ctx.blockConcurrencyWhile(() => this.scheduleAlarm());
   }
@@ -135,6 +135,7 @@ export class Room extends DurableObject<Env> {
     if (role === 'editor') { this.historyStatus(ws); this.send(ws, { t: 'clipboard', count: this.clipboard(ws).items.length }); }
     const a = ws.deserializeAttachment() as Attachment;
     this.music.sendTo({ socket: ws, role, session: a.session, player: a.musicPlayer });
+    if (role === 'editor' && t === 'welcome') this.ctx.waitUntil(this.music.refreshYouTubeTitles());
   }
   private musicPeers(): MusicPeer[] {
     return this.ctx.getWebSockets().flatMap(socket => {
@@ -208,8 +209,8 @@ export class Room extends DurableObject<Env> {
         const music = musicEditMessage.safeParse(parsed);
         if (music.success) {
           if (a.role !== 'editor') throw new HttpError(403, 'Solo los editores pueden controlar la música.');
-          const resolved = music.data.t === 'music.youtube' ? await youtubeTrack(music.data.url) : undefined;
-          if (ws.readyState === WebSocket.OPEN) this.music.edit(ws, music.data, this.state!.media, resolved);
+          this.music.edit(ws, music.data, this.state!.media);
+          if (music.data.t === 'music.youtube' || music.data.t === 'music.youtube-title') this.ctx.waitUntil(this.music.refreshYouTubeTitles());
           return;
         }
         throw new HttpError(400, 'La orden de música no es válida.');

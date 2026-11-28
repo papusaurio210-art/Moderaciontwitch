@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowDown, ArrowUp, Headphones, Link2, Music2, Pause, Play, Plus, SkipForward, Trash2, Upload } from 'lucide-react';
-import { musicPosition, youtubeVideoId, type MusicPlayback, type MusicTrack } from '../shared/music';
+import { musicPosition, musicTitle, youtubeVideoId, type MusicPlayback, type MusicTrack } from '../shared/music';
 import { audioFileAccept, uploadAudio } from './audio-upload';
 import type { RoomConnection } from './useRoom';
 import { loadYouTube, YouTubeMusic, type YouTubeApi } from './YouTubeMusic';
@@ -95,6 +95,8 @@ export function MusicPanel({ room, editorKey }: { room: RoomConnection; editorKe
   const isInQueue = (mediaId: string) => [current?.track, ...queue].some(track => track?.kind === 'audio' && track.mediaId === mediaId);
   const status = current ? phaseLabels[current.phase] : music?.requested ? queue.length ? 'En espera de reproductor' : 'En espera de pistas' : 'En pausa';
   const waitingFor = (track: MusicTrack) => !music?.available[track.kind];
+  const retryTitle = (track: MusicTrack) => track.kind === 'youtube' && track.titleUnavailable &&
+    <button className="secondary-button" disabled={busy} onClick={() => room.send({ t: 'music.youtube-title', id: track.id })}>Reintentar título</button>;
 
   return <main className="music-workspace">
     <div className="music-workspace-heading"><h1><Music2 size={23} />Música</h1></div>
@@ -103,7 +105,7 @@ export function MusicPanel({ room, editorKey }: { room: RoomConnection; editorKe
         <section className="music-card" aria-labelledby="music-current-title">
           <div className="music-section-heading"><h2 id="music-current-title">Reproducción</h2><span role="status" className="music-status">{status}</span></div>
           <div className="music-current"><Headphones size={24} /><div>
-            <strong>{current?.track.title ?? 'Ninguna pista seleccionada'}</strong>
+            <strong>{current ? musicTitle(current.track) : 'Ninguna pista seleccionada'}</strong>
             {current && <small>{trackKind[current.track.kind]} · <TrackTime playback={current} serverOffset={room.serverOffset} /></small>}
           </div></div>
           <div className="music-transport">
@@ -113,6 +115,7 @@ export function MusicPanel({ room, editorKey }: { room: RoomConnection; editorKe
             <button className="secondary-button" disabled={busy || !current} onClick={() => room.send({ t: 'music.control', action: 'skip', run: current?.run })}><SkipForward size={15} />Saltar pista</button>
             {current?.phase === 'blocked' && <button className="secondary-button" disabled={busy}
               onClick={() => room.send({ t: 'music.control', action: 'retry', run: current.run })}>Reintentar</button>}
+            {current && retryTitle(current.track)}
             <Volume volume={music?.volume ?? .65} room={room} />
           </div>
           {music?.issue && <p className="music-issue" role="status">{music.issue}</p>}
@@ -121,13 +124,14 @@ export function MusicPanel({ room, editorKey }: { room: RoomConnection; editorKe
           <div className="music-section-heading"><h2 id="music-queue-title">Cola</h2><span>{queue.length} {queue.length === 1 ? 'pista' : 'pistas'}</span></div>
           {!queue.length ? <p className="music-empty">Aquí aparecerán los archivos y enlaces añadidos.</p> : <ol className="music-list">
             {queue.map((track, index) => <li key={track.id} className="music-row">
-              <div><strong>{track.title}</strong><small>{trackKind[track.kind]}{waitingFor(track) && ' · En espera de reproductor'}</small></div>
+              <div><strong>{musicTitle(track)}</strong><small>{trackKind[track.kind]}{waitingFor(track) && ' · En espera de reproductor'}</small></div>
               <div className="music-row-actions">
-                <button className="icon-button" title="Subir en la cola" aria-label={`Subir ${track.title} en la cola`} disabled={busy || index === 0}
+                {retryTitle(track)}
+                <button className="icon-button" title="Subir en la cola" aria-label={`Subir ${musicTitle(track)} en la cola`} disabled={busy || index === 0}
                   onClick={() => room.send({ t: 'music.move', id: track.id, direction: -1 })}><ArrowUp size={16} /></button>
-                <button className="icon-button" title="Bajar en la cola" aria-label={`Bajar ${track.title} en la cola`} disabled={busy || index === queue.length - 1}
+                <button className="icon-button" title="Bajar en la cola" aria-label={`Bajar ${musicTitle(track)} en la cola`} disabled={busy || index === queue.length - 1}
                   onClick={() => room.send({ t: 'music.move', id: track.id, direction: 1 })}><ArrowDown size={16} /></button>
-                <button className="icon-button" title="Quitar de la cola" aria-label={`Quitar ${track.title} de la cola`} disabled={busy}
+                <button className="icon-button" title="Quitar de la cola" aria-label={`Quitar ${musicTitle(track)} de la cola`} disabled={busy}
                   onClick={() => room.send({ t: 'music.remove', id: track.id })}><Trash2 size={16} /></button>
               </div>
             </li>)}
@@ -147,8 +151,8 @@ export function MusicPanel({ room, editorKey }: { room: RoomConnection; editorKe
             : <button className="secondary-button" disabled={!connected || loadingYouTube || music?.available.youtube} onClick={() => void enableYouTube()}>
               <Play size={15} />{loadingYouTube ? 'Conectando con YouTube…' : 'Reproducir YouTube en esta computadora'}
             </button>}
-          {activeYouTube && music?.requested && current?.track.kind === 'youtube' && current.phase !== 'waiting' &&
-            <YouTubeMusic key={current.run} api={api!} playback={current} volume={music.volume} send={sendMusicPlayer} />}
+          {activeYouTube && current?.track.kind === 'youtube' && current.phase !== 'waiting' &&
+            <YouTubeMusic key={current.playerInstance ?? current.run} api={api!} playback={current} volume={music.volume} send={sendMusicPlayer} />}
           <p className="music-help">Actívalo en la computadora que transmite y deja Música abierta mientras OBS captura el audio del navegador. Las pistas nuevas de YouTube empiezan cuando el reproductor está visible.</p>
         </section>
         <section className="music-card" aria-labelledby="music-library-title">

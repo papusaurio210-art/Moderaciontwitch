@@ -35,6 +35,7 @@ const requestId = z.string().max(80).optional();
 export const musicEditMessage = z.discriminatedUnion('t', [
   z.object({ t: z.literal('music.enqueue'), mediaId: id, requestId }).strict(),
   z.object({ t: z.literal('music.youtube'), url: z.string().trim().min(1).max(2048), requestId }).strict(),
+  z.object({ t: z.literal('music.youtube-title'), id, requestId }).strict(),
   z.object({ t: z.literal('music.remove'), id, requestId }).strict(),
   z.object({ t: z.literal('music.move'), id, direction: z.union([z.literal(-1), z.literal(1)]), requestId }).strict(),
   z.object({ t: z.literal('music.control'), action: z.enum(['play', 'pause', 'skip', 'retry']), run: id.optional(), requestId }).strict(),

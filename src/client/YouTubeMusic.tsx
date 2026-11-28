@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { MusicPlayback, MusicPlayerCommand } from '../shared/music';
 
 interface YouTubePlayer {
-  playVideo(): void; setVolume(volume: number): void; getCurrentTime(): number; destroy(): void;
+  playVideo(): void; pauseVideo(): void; setVolume(volume: number): void; getCurrentTime(): number; destroy(): void;
 }
 interface PlayerEvent { target: YouTubePlayer }
 interface PlayerOptions {
@@ -52,26 +52,41 @@ export function YouTubeMusic({ api, playback, volume, send }: {
   const initialPosition = useRef(playback.position);
   const latestVolume = useRef(volume);
   latestVolume.current = volume;
+  const latestPlayback = useRef(playback);
+  latestPlayback.current = playback;
+  const syncPlayback = useRef<(() => void) | null>(null);
   const [ready, setReady] = useState(false);
   const { run, track, phase } = playback;
   const videoId = track.kind === 'youtube' ? track.videoId : '';
 
   useEffect(() => { if (ready) player.current?.setVolume(Math.round(volume * 100)); }, [volume, ready]);
+  useEffect(() => { syncPlayback.current?.(); }, [run, phase]);
   useEffect(() => {
     const container = slot.current!;
     let disposed = false;
     let inView = false;
-    let startRequested = false;
+    let hasPlayed = false;
+    let commandRun: string | undefined;
+    let playerState: number | undefined;
     let readyPlayer: YouTubePlayer | null = null;
-    const startWhenVisible = () => {
-      if (disposed || startRequested || !readyPlayer || !inView || document.visibilityState !== 'visible') return;
-      startRequested = true;
+    const applyPlayback = () => {
+      const { run, phase } = latestPlayback.current;
+      if (disposed || !readyPlayer || commandRun === run) return;
+      if (phase === 'paused') {
+        commandRun = run;
+        if (playerState !== 2) readyPlayer.pauseVideo();
+        return;
+      }
+      if (phase !== 'loading' || (!hasPlayed && (!inView || document.visibilityState !== 'visible'))) return;
+      commandRun = run;
       readyPlayer.playVideo();
     };
+    syncPlayback.current = applyPlayback;
     const report = (phase: ReportPhase, target?: YouTubePlayer, code?: number) => {
       if (disposed) return;
       const position = target?.getCurrentTime();
-      send({ t: 'music.report', run, phase, code, position: position !== undefined && Number.isFinite(position) ? Math.min(86400, Math.max(0, position)) : undefined });
+      send({ t: 'music.report', run: latestPlayback.current.run, phase, code,
+        position: position !== undefined && Number.isFinite(position) ? Math.min(86400, Math.max(0, position)) : undefined });
     };
     const iframe = document.createElement('iframe');
     const params = new URLSearchParams({ enablejsapi: '1', origin: location.origin, playsinline: '1', start: String(Math.floor(initialPosition.current)) });
@@ -82,10 +97,10 @@ export function YouTubeMusic({ api, playback, volume, send }: {
     container.replaceChildren(iframe);
     const observer = new IntersectionObserver(([entry]) => {
       inView = entry.intersectionRatio >= .5;
-      startWhenVisible();
+      applyPlayback();
     }, { threshold: .5 });
     observer.observe(iframe);
-    document.addEventListener('visibilitychange', startWhenVisible);
+    document.addEventListener('visibilitychange', applyPlayback);
     const timeout = window.setTimeout(() => report('blocked'), 12000);
     try {
       player.current = new api.Player(iframe, { events: {
@@ -95,11 +110,21 @@ export function YouTubeMusic({ api, playback, volume, send }: {
           setReady(true);
           readyPlayer = target;
           target.setVolume(Math.round(latestVolume.current * 100));
-          startWhenVisible();
+          applyPlayback();
         },
         onStateChange({ target, data }) {
+          if (disposed) return;
+          const previous = playerState;
+          playerState = data;
           const phase = reportStates[data];
-          if (phase === 'playing') startRequested = true;
+          if (phase === 'playing') {
+            if (latestPlayback.current.phase === 'paused' && previous !== 2) {
+              target.pauseVideo();
+              return;
+            }
+            hasPlayed = true;
+            commandRun = latestPlayback.current.run;
+          }
           if (phase) report(phase, target);
         },
         onError({ target, data }) { clearTimeout(timeout); report(data === 153 ? 'blocked' : 'failed', target, data); },
@@ -110,12 +135,13 @@ export function YouTubeMusic({ api, playback, volume, send }: {
       disposed = true;
       clearTimeout(timeout);
       observer.disconnect();
-      document.removeEventListener('visibilitychange', startWhenVisible);
+      document.removeEventListener('visibilitychange', applyPlayback);
+      syncPlayback.current = null;
       player.current?.destroy();
       player.current = null;
       container.replaceChildren();
     };
-  }, [api, run, send, videoId]);
+  }, [api, send, videoId]);
 
   return <div className="music-youtube-live">
     <div className="music-youtube-frame" ref={slot} />

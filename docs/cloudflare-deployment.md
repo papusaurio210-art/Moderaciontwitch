@@ -69,6 +69,8 @@ El Worker existente está conectado a `papusaurio210-art/Moderaciontwitch` media
 
 Un nuevo commit enviado a `main` inicia la compilación y el despliegue en Cloudflare. La conexión por sí sola no prueba que el despliegue haya terminado: comprueba en Builds que la ejecución correspondiente al commit esté aprobada y que incluya el despliegue correcto.
 
+Para resolver los títulos de la cola de música con YouTube Data API v3, habilita esa API en Google Cloud, crea una clave restringida a esa API y agrega `YOUTUBE_API_KEY` como secreto de ejecución del Worker `stream-overlay-studio`. La consulta ocurre en el Worker y también se intenta mediante oEmbed si la API no devuelve un título.
+
 Antes de retirar el acceso de Codex, verifica una ejecución completa y que las credenciales de Builds sean independientes del token que se va a revocar. Después elimina `CLOUDFLARE_API_TOKEN` de la configuración del entorno de Codex y revoca ese token en Cloudflare. El identificador `CLOUDFLARE_ACCOUNT_ID` también puede retirarse de Codex si ya no se administra la cuenta desde allí. Conserva la integración con GitHub, las credenciales de Builds y el secreto `ADMIN_SECRET` del Worker.
 
 Con este flujo, cualquier cambio enviado a `main` puede publicarse automáticamente: valida el código antes de subirlo. Los recursos, bindings y migraciones siguen formando parte de la configuración del proyecto; Builds no sustituye el diseño de la base de datos ni la preparación de sus migraciones.
