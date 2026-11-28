@@ -203,6 +203,8 @@ export class Room extends DurableObject<Env> {
               a.musicPlayer = next; ws.serializeAttachment(a);
               this.music.playerChanged();
             }
+          } else if (msg.t === 'music.player-title') {
+            if (a.musicPlayer === 'youtube') this.music.reportTitle(a.session, msg);
           } else if (a.musicPlayer) this.music.report(a.session, msg);
           return;
         }

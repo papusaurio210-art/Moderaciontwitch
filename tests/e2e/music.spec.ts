@@ -44,8 +44,10 @@ async function fakeYouTube(page: Page) {
       }
       playVideo() { this.plays++; this.events.onStateChange({ target: this, data: 1 }); }
       pauseVideo() { this.pauses++; this.events.onStateChange({ target: this, data: 2 }); }
+      nativeState(data) { this.events.onStateChange({ target: this, data }); }
       end() { this.events.onStateChange({ target: this, data: 0 }); }
       getCurrentTime() { return 1; }
+      getVideoData() { return this.plays ? { video_id: this.video, title: 'Ejemplo de título del reproductor' } : undefined; }
       setVolume(value) { this.volume = value; }
       destroy() { if (window.testYouTube === this) delete window.testYouTube; }
     } };
@@ -131,6 +133,7 @@ test('defers YouTube while the host is offline and advances through both players
   await expect(host.getByTitle('Reproductor de YouTube')).toHaveAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
   expect((await frameRequest).headers().referer).toBe(`${new URL(host.url()).origin}/`);
   await expect(page.getByText('Sonando', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Reproducción' })).toContainText('Ejemplo de título del reproductor');
   await expect(obs.locator('audio')).toHaveCount(0);
   await expect(page.getByText('Activo en otro panel', { exact: true })).toBeVisible();
 
@@ -145,6 +148,22 @@ test('defers YouTube while the host is offline and advances through both players
   await page.getByRole('button', { name: 'Reproducir música' }).click();
   await expect(host.getByText('Sonando', { exact: true })).toBeVisible();
   await expect.poll(() => host.evaluate(() => (window as unknown as { testYouTube: { plays: number } }).testYouTube.plays)).toBe(2);
+  expect(await iframe!.evaluate(frame => frame.isConnected)).toBe(true);
+
+  const nativeStates = (states: number[]) => host.evaluate(states => {
+    const { testYouTube } = window as unknown as { testYouTube: { nativeState: (state: number) => void } };
+    for (const state of states) testYouTube.nativeState(state);
+  }, states);
+  await nativeStates([2]);
+  await expect(page.getByRole('region', { name: 'Reproducción' })).toContainText('En pausa');
+  await nativeStates([3, 1]);
+  await expect(page.getByText('Sonando', { exact: true })).toBeVisible();
+  await nativeStates([2, 3, 1]);
+  await expect(page.getByText('Sonando', { exact: true })).toBeVisible();
+  expect(await host.evaluate(() => {
+    const { testYouTube: { plays, pauses } } = window as unknown as { testYouTube: { plays: number; pauses: number } };
+    return { plays, pauses };
+  })).toEqual({ plays: 2, pauses: 1 });
   expect(await iframe!.evaluate(frame => frame.isConnected)).toBe(true);
   await iframe!.dispose();
 

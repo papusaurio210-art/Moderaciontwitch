@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import type { MusicPlayback, MusicPlayerCommand } from '../shared/music';
+import { hasMusicTitle, type MusicPlayback, type MusicPlaybackCommand, type MusicPlayerCommand } from '../shared/music';
 
 interface YouTubePlayer {
   playVideo(): void; pauseVideo(): void; setVolume(volume: number): void; getCurrentTime(): number; destroy(): void;
+  getVideoData?(): { video_id?: string; title?: string } | undefined;
 }
 interface PlayerEvent { target: YouTubePlayer }
 interface PlayerOptions {
@@ -56,38 +57,52 @@ export function YouTubeMusic({ api, playback, volume, send }: {
   latestPlayback.current = playback;
   const syncPlayback = useRef<(() => void) | null>(null);
   const [ready, setReady] = useState(false);
-  const { run, track, phase } = playback;
+  const { playerCommand, track, phase } = playback;
   const videoId = track.kind === 'youtube' ? track.videoId : '';
 
   useEffect(() => { if (ready) player.current?.setVolume(Math.round(volume * 100)); }, [volume, ready]);
-  useEffect(() => { syncPlayback.current?.(); }, [run, phase]);
+  useEffect(() => { syncPlayback.current?.(); }, [playerCommand, phase]);
   useEffect(() => {
     const container = slot.current!;
     let disposed = false;
     let inView = false;
     let hasPlayed = false;
-    let commandRun: string | undefined;
+    let appliedCommand: string | undefined;
+    let pendingAction: MusicPlaybackCommand['action'] | undefined;
     let playerState: number | undefined;
     let readyPlayer: YouTubePlayer | null = null;
-    const applyPlayback = () => {
-      const { run, phase } = latestPlayback.current;
-      if (disposed || !readyPlayer || commandRun === run) return;
-      if (phase === 'paused') {
-        commandRun = run;
-        if (playerState !== 2) readyPlayer.pauseVideo();
-        return;
-      }
-      if (phase !== 'loading' || (!hasPlayed && (!inView || document.visibilityState !== 'visible'))) return;
-      commandRun = run;
-      readyPlayer.playVideo();
-    };
-    syncPlayback.current = applyPlayback;
+    let titleSent = false;
     const report = (phase: ReportPhase, target?: YouTubePlayer, code?: number) => {
       if (disposed) return;
       const position = target?.getCurrentTime();
-      send({ t: 'music.report', run: latestPlayback.current.run, phase, code,
+      send({ t: 'music.report', run: latestPlayback.current.run, commandId: appliedCommand === 'initial' ? undefined : appliedCommand, phase, code,
         position: position !== undefined && Number.isFinite(position) ? Math.min(86400, Math.max(0, position)) : undefined });
     };
+    const reportTitle = (target: YouTubePlayer) => {
+      if (titleSent || hasMusicTitle(latestPlayback.current.track)) return;
+      try {
+        const data = target.getVideoData?.();
+        const title = data?.title?.trim().slice(0, 180);
+        if (title && data?.video_id === videoId) {
+          titleSent = true;
+          send({ t: 'music.player-title', run: latestPlayback.current.run, videoId, title });
+        }
+      } catch { /* The title lookup can still complete on the Worker. */ }
+    };
+    const applyPlayback = () => {
+      if (disposed || !readyPlayer) return;
+      const { playerCommand, phase } = latestPlayback.current;
+      const id = playerCommand?.id ?? 'initial';
+      const action = playerCommand?.action ?? (phase === 'paused' ? undefined : 'play');
+      if (appliedCommand === id || !action) return;
+      if (action === 'play' && !hasPlayed && (!inView || document.visibilityState !== 'visible')) return;
+      appliedCommand = id;
+      if (action === 'pause' && playerState === 2) { pendingAction = undefined; report('paused', readyPlayer); return; }
+      if (action === 'play' && playerState === 1) { pendingAction = undefined; report('playing', readyPlayer); return; }
+      pendingAction = action;
+      if (action === 'pause') readyPlayer.pauseVideo(); else readyPlayer.playVideo();
+    };
+    syncPlayback.current = applyPlayback;
     const iframe = document.createElement('iframe');
     const params = new URLSearchParams({ enablejsapi: '1', origin: location.origin, playsinline: '1', start: String(Math.floor(initialPosition.current)) });
     iframe.title = 'Reproductor de YouTube';
@@ -110,20 +125,23 @@ export function YouTubeMusic({ api, playback, volume, send }: {
           setReady(true);
           readyPlayer = target;
           target.setVolume(Math.round(latestVolume.current * 100));
+          reportTitle(target);
           applyPlayback();
         },
         onStateChange({ target, data }) {
           if (disposed) return;
-          const previous = playerState;
           playerState = data;
           const phase = reportStates[data];
+          reportTitle(target);
+          if (pendingAction === 'pause' && (phase === 'playing' || phase === 'buffering')) return;
+          if (pendingAction === 'play' && phase === 'paused') return;
           if (phase === 'playing') {
-            if (latestPlayback.current.phase === 'paused' && previous !== 2) {
-              target.pauseVideo();
-              return;
-            }
             hasPlayed = true;
-            commandRun = latestPlayback.current.run;
+            pendingAction = undefined;
+            appliedCommand ??= 'initial';
+          } else if (phase === 'paused') {
+            if (!hasPlayed && pendingAction !== 'pause') return;
+            pendingAction = undefined;
           }
           if (phase) report(phase, target);
         },

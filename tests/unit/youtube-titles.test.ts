@@ -23,9 +23,19 @@ it('requests official titles in one batch and falls back to oEmbed for missing t
   vi.stubGlobal('fetch', fetcher);
 
   expect(await lookupYouTubeTitles([valley, example], apiKey)).toEqual(new Map([
-    [valley, 'Gerudo Valley (Full Version)'], [example, 'Ejemplo de YouTube'],
+    [valley, { title: 'Gerudo Valley (Full Version)' }], [example, { title: 'Ejemplo de YouTube' }],
   ]));
   expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it('preserves the API restriction diagnosis when the fallback fails', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: URL, options: RequestInit) => {
+    if (url.hostname !== 'www.googleapis.com') return new Response(null, { status: 403 });
+    expect(new Headers(options.headers).get('X-Goog-Api-Key')).toBe(apiKey);
+    return Response.json({ error: { details: [{ reason: 'API_KEY_HTTP_REFERRER_BLOCKED' }] } }, { status: 403 });
+  }));
+  const titles = await lookupYouTubeTitles([valley], ` ${apiKey}\n`);
+  expect(titles.get(valley)).toEqual({ issue: 'restricted-key' });
 });
 
 it('updates both existing queued and current tracks without replacing newer playback state', async () => {

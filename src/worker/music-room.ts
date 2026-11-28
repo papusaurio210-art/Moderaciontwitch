@@ -7,6 +7,7 @@ import { lookupYouTubeTitles } from './youtube-titles';
 
 type Edit = z.infer<typeof musicEditMessage>;
 type Report = Extract<z.infer<typeof musicPlayerMessage>, { t: 'music.report' }>;
+type PlayerTitle = Extract<z.infer<typeof musicPlayerMessage>, { t: 'music.player-title' }>;
 type Current = MusicPlayback & { session: string | null; blockedCode?: number };
 type State = Pick<MusicSnapshot, 'queue' | 'requested' | 'volume' | 'issue'> & { current: Current | null };
 export interface MusicPeer { socket: WebSocket; role: Role; session: string; player?: MusicKind }
@@ -46,7 +47,7 @@ export class MusicRoom {
     const { queue, current, requested, volume } = this.state;
     const ownsAudio = players.audio === peer.session, ownsYouTube = players.youtube === peer.session;
     const visible = current && (peer.role === 'editor' || (ownsAudio && current.track.kind === 'audio'));
-    const playback: MusicPlayback | null = visible ? { track: current.track, phase: current.phase, run: current.run, playerInstance: current.playerInstance,
+    const playback: MusicPlayback | null = visible ? { track: current.track, phase: current.phase, run: current.run, playerInstance: current.playerInstance, playerCommand: current.playerCommand,
       position: current.position, startedAt: current.startedAt } : null;
     const issue = current?.phase === 'blocked' ? current.blockedCode === 153
       ? 'YouTube rechazó la identificación del reproductor (153). Puedes reintentar o saltar la pista.'
@@ -75,20 +76,29 @@ export class MusicRoom {
   async refreshYouTubeTitles() {
     const { queue, current } = this.state;
     const ids = [...new Set([...queue, ...(current ? [current.track] : [])].flatMap(track =>
-      track.kind === 'youtube' && !hasMusicTitle(track) && !track.titleUnavailable && !this.titlesInFlight.has(track.videoId) ? [track.videoId] : []))];
+      track.kind === 'youtube' && !hasMusicTitle(track) && !track.titleIssue && !this.titlesInFlight.has(track.videoId) ? [track.videoId] : []))];
     if (!ids.length) return;
     for (const id of ids) this.titlesInFlight.add(id);
     try {
       const titles = await lookupYouTubeTitles(ids, this.youtubeApiKey);
       const next = this.updateTracks(this.state, track => {
         if (track.kind !== 'youtube' || hasMusicTitle(track) || !titles.has(track.videoId)) return track;
-        const title = titles.get(track.videoId);
-        return title ? { ...track, title, titleUnavailable: undefined } : { ...track, title: '', titleUnavailable: true };
+        const result = titles.get(track.videoId)!;
+        return 'title' in result ? { ...track, title: result.title, titleUnavailable: undefined, titleIssue: undefined }
+          : { ...track, title: '', titleUnavailable: true, titleIssue: result.issue };
       });
       if (next !== this.state) this.save(next);
     } finally {
       for (const id of ids) this.titlesInFlight.delete(id);
     }
+  }
+
+  reportTitle(session: string, { run, videoId, title }: PlayerTitle) {
+    const current = this.state.current;
+    if (!current || current.session !== session || current.run !== run || current.track.kind !== 'youtube' || current.track.videoId !== videoId) return;
+    const next = this.updateTracks(this.state, track => track.kind === 'youtube' && track.videoId === videoId && !hasMusicTitle(track)
+      ? { ...track, title, titleUnavailable: undefined, titleIssue: undefined } : track);
+    if (next !== this.state) this.save(next);
   }
 
   private save(next: State, requester?: WebSocket, requestId?: string, excluded?: WebSocket) {
@@ -109,10 +119,10 @@ export class MusicRoom {
       const session = players[current.track.kind];
       if (session && current.session === session) {
         if (current.phase !== 'paused') return next;
-        return { ...next, current: { ...current, phase: 'loading', run: crypto.randomUUID() } };
+        return { ...next, current: { ...current, phase: 'loading', playerCommand: { id: crypto.randomUUID(), action: 'play' } } };
       }
       const stopped = { ...current, position: musicPosition(current, now), startedAt: null };
-      if (session) return { ...next, current: { ...stopped, session, phase: 'loading', run: crypto.randomUUID(), playerInstance: undefined } };
+      if (session) return { ...next, current: { ...stopped, session, phase: 'loading', run: crypto.randomUUID(), playerInstance: undefined, playerCommand: undefined } };
       if (current.track.kind === 'youtube' && players.audio && queue.some(track => track.kind === 'audio')) {
         queue = [{ ...current.track, resumeAt: stopped.position }, ...queue];
         current = null;
@@ -158,7 +168,7 @@ export class MusicRoom {
         const track = [state.current?.track, ...state.queue].find(track => track?.id === msg.id);
         if (track?.kind !== 'youtube') throw new HttpError(404, 'La pista de YouTube ya no está en la cola.');
         next = this.updateTracks(state, item => item.kind === 'youtube' && item.videoId === track.videoId && !hasMusicTitle(item)
-          ? { ...item, titleUnavailable: undefined } : item);
+          ? { ...item, titleUnavailable: undefined, titleIssue: undefined } : item);
         break;
       }
       case 'music.move':
@@ -176,7 +186,7 @@ export class MusicRoom {
         const current = state.current;
         if (msg.run && msg.run !== current?.run) throw new HttpError(409, 'La pista actual cambió.');
         if (msg.action === 'pause') {
-          next = { ...state, requested: false, current: current && this.pause(current, musicPosition(current, now)) };
+          next = { ...state, requested: false, current: current && this.pause(current, musicPosition(current, now), true) };
         } else if (msg.action === 'skip') {
           next = { ...state, current: null, issue: '' };
         } else if (msg.action === 'retry' && current) {
@@ -189,15 +199,16 @@ export class MusicRoom {
     this.save(this.reconcile(next, this.peers(), now), ws, msg.requestId);
   }
 
-  private pause(current: Current, position: number): Current {
-    const youtube = current.track.kind === 'youtube';
-    return { ...current, position, phase: 'paused', startedAt: null, run: crypto.randomUUID(),
-      session: youtube ? current.session : null, playerInstance: youtube ? current.playerInstance ?? current.run : undefined };
+  private pause(current: Current, position: number, fromPanel = false): Current {
+    const paused = { ...current, position, phase: 'paused' as const, startedAt: null };
+    if (paused.track.kind !== 'youtube') return { ...paused, session: null, run: crypto.randomUUID() };
+    return fromPanel ? { ...paused, playerCommand: { id: crypto.randomUUID(), action: 'pause' } } : paused;
   }
 
   report(session: string, msg: Report) {
     const state = this.state, current = state.current;
     if (!current || current.session !== session || current.run !== msg.run) return;
+    if (current.track.kind === 'youtube' && current.playerCommand?.id !== msg.commandId) return;
     const pausedYouTube = current.track.kind === 'youtube' && current.phase === 'paused';
     if (!state.requested && !(pausedYouTube && (msg.phase === 'playing' || msg.phase === 'paused'))) return;
     const now = Date.now();
@@ -217,7 +228,7 @@ export class MusicRoom {
           if (position === current.position) return;
           next = { ...state, current: { ...current, position } };
         } else {
-          if (current.phase !== 'playing') return;
+          if (current.phase !== 'playing' && !(current.track.kind === 'youtube' && current.phase === 'loading')) return;
           next = { ...state, requested: false, current: this.pause(current, position) };
         }
         break;

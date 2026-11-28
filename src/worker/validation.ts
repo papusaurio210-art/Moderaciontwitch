@@ -43,8 +43,9 @@ export const musicEditMessage = z.discriminatedUnion('t', [
 ]);
 export const musicPlayerMessage = z.discriminatedUnion('t', [
   z.object({ t: z.literal('music.player'), kind: z.enum(['audio', 'youtube']), ready: z.boolean() }).strict(),
-  z.object({ t: z.literal('music.report'), run: id, phase: z.enum(['playing','buffering','paused','blocked','ended','failed']),
+  z.object({ t: z.literal('music.report'), run: id, commandId: id.optional(), phase: z.enum(['playing','buffering','paused','blocked','ended','failed']),
     position: z.number().min(0).max(86400).optional(), code: z.number().int().min(0).max(1000).optional() }).strict(),
+  z.object({ t: z.literal('music.player-title'), run: id, videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/), title: z.string().trim().min(1).max(180) }).strict(),
 ]);
 export const clientMessage = z.discriminatedUnion('t', [
   z.object({ t: z.literal('media.rename'), id, name: z.string().trim().min(1).max(120), requestId }).strict(),
