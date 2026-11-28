@@ -42,24 +42,18 @@ export function MusicPanel({ room, editorKey }: { room: RoomConnection; editorKe
   const [uploading, setUploading] = useState(false);
   const [api, setApi] = useState<YouTubeApi | null>(null);
   const [loadingYouTube, setLoadingYouTube] = useState(false);
-  const [visible, setVisible] = useState(document.visibilityState === 'visible');
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const roomId = room.state!.roomId;
   const library = room.state!.media.filter(file => file.mime.startsWith('audio/'));
   const deleteFile = library.find(file => file.id === deleteId);
   const connected = room.status === 'connected';
-  const ready = connected && !!api && visible;
+  const ready = connected && !!api;
   const activeYouTube = ready && music?.ownsYouTube;
   const current = music?.current;
   const queue = music?.queue ?? [];
   const busy = !connected || !music || !!room.pending;
 
-  useEffect(() => {
-    const update = () => setVisible(document.visibilityState === 'visible');
-    document.addEventListener('visibilitychange', update);
-    return () => document.removeEventListener('visibilitychange', update);
-  }, []);
   useEffect(() => {
     if (!ready) return;
     sendMusicPlayer({ t: 'music.player', kind: 'youtube', ready: true });
@@ -155,7 +149,7 @@ export function MusicPanel({ room, editorKey }: { room: RoomConnection; editorKe
             </button>}
           {activeYouTube && music?.requested && current?.track.kind === 'youtube' && current.phase !== 'waiting' &&
             <YouTubeMusic key={current.run} api={api!} playback={current} volume={music.volume} send={sendMusicPlayer} />}
-          <p className="music-help">Actívalo en la computadora que transmite. Mantén este panel visible mientras OBS captura el audio del navegador.</p>
+          <p className="music-help">Actívalo en la computadora que transmite y deja Música abierta mientras OBS captura el audio del navegador. Las pistas nuevas de YouTube empiezan cuando el reproductor está visible.</p>
         </section>
         <section className="music-card" aria-labelledby="music-library-title">
           <div className="music-section-heading"><h2 id="music-library-title">Biblioteca de audio</h2>

@@ -37,11 +37,13 @@ async function fakeYouTube(page: Page) {
       constructor(iframe, { events }) {
         this.events = events;
         this.video = new URL(iframe.src).pathname.split('/').at(-1);
+        this.plays = 0;
+        this.pauses = 0;
         window.testYouTube = this;
         queueMicrotask(() => events.onReady({ target: this }));
       }
-      playVideo() { this.events.onStateChange({ target: this, data: 1 }); }
-      pauseVideo() { this.events.onStateChange({ target: this, data: 2 }); }
+      playVideo() { this.plays++; this.events.onStateChange({ target: this, data: 1 }); }
+      pauseVideo() { this.pauses++; this.events.onStateChange({ target: this, data: 2 }); }
       end() { this.events.onStateChange({ target: this, data: 0 }); }
       getCurrentTime() { return 1; }
       setVolume(value) { this.volume = value; }
@@ -150,4 +152,42 @@ test('defers YouTube while the host is offline and advances through both players
 
   const viewerWrite = await socketRequest(page, room, { t: 'music.volume', volume: 0 }, room.viewerKey);
   expect(viewerWrite).toMatchObject({ t: 'error', code: '403' });
+});
+
+test('keeps a playing YouTube track when the host tab is hidden', async ({ page, request }) => {
+  const room = await createRoom(request);
+  await fakeYouTube(page);
+  await page.goto(panelUrl(room));
+  await openMusic(page);
+  const queue = page.getByRole('region', { name: 'Cola' });
+  for (const video of ['M7lc1UVf-VE', 'dQw4w9WgXcQ']) {
+    await page.getByRole('textbox', { name: 'Enlace de un video' }).fill(`https://youtu.be/${video}`);
+    await page.getByRole('button', { name: 'Añadir', exact: true }).click();
+  }
+  await expect(queue.getByRole('listitem')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Reproducir YouTube en esta computadora' }).click();
+  await page.getByRole('button', { name: 'Reproducir música' }).click();
+  await expect(page.getByText('Sonando', { exact: true })).toBeVisible();
+
+  const setVisibility = (state: DocumentVisibilityState) => page.evaluate(state => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: state });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+  const playerState = () => page.evaluate(() => {
+    const player = (window as unknown as { testYouTube?: { video: string; plays: number; pauses: number } }).testYouTube;
+    return player && { video: player.video, plays: player.plays, pauses: player.pauses };
+  });
+
+  await setVisibility('hidden');
+  await page.setViewportSize({ width: 1440, height: 160 });
+  await expect.poll(playerState).toEqual({ video: 'M7lc1UVf-VE', plays: 1, pauses: 0 });
+  await expect(page.getByRole('status').filter({ hasText: 'Sonando' })).toHaveCount(1);
+
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.evaluate(() => (window as unknown as { testYouTube: { end: () => void } }).testYouTube.end());
+  await expect.poll(playerState).toMatchObject({ video: 'dQw4w9WgXcQ', plays: 0 });
+  await expect(page.getByText('Cargando', { exact: true })).toBeVisible();
+  await setVisibility('visible');
+  await expect.poll(playerState).toEqual({ video: 'dQw4w9WgXcQ', plays: 1, pauses: 0 });
+  await expect(page.getByText('Sonando', { exact: true })).toBeVisible();
 });

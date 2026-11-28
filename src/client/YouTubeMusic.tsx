@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { MusicPlayback, MusicPlayerCommand } from '../shared/music';
 
 interface YouTubePlayer {
-  playVideo(): void; pauseVideo(): void; setVolume(volume: number): void; getCurrentTime(): number; destroy(): void;
+  playVideo(): void; setVolume(volume: number): void; getCurrentTime(): number; destroy(): void;
 }
 interface PlayerEvent { target: YouTubePlayer }
 interface PlayerOptions {
@@ -61,7 +61,13 @@ export function YouTubeMusic({ api, playback, volume, send }: {
     const container = slot.current!;
     let disposed = false;
     let inView = false;
+    let startRequested = false;
     let readyPlayer: YouTubePlayer | null = null;
+    const startWhenVisible = () => {
+      if (disposed || startRequested || !readyPlayer || !inView || document.visibilityState !== 'visible') return;
+      startRequested = true;
+      readyPlayer.playVideo();
+    };
     const report = (phase: ReportPhase, target?: YouTubePlayer, code?: number) => {
       if (disposed) return;
       const position = target?.getCurrentTime();
@@ -75,16 +81,11 @@ export function YouTubeMusic({ api, playback, volume, send }: {
     iframe.src = `https://www.youtube.com/embed/${videoId}?${params}`;
     container.replaceChildren(iframe);
     const observer = new IntersectionObserver(([entry]) => {
-      const next = entry.intersectionRatio >= .5;
-      if (next === inView) return;
-      inView = next;
-      if (inView) readyPlayer?.playVideo();
-      else if (readyPlayer) {
-        readyPlayer.pauseVideo();
-        report('buffering', readyPlayer);
-      }
+      inView = entry.intersectionRatio >= .5;
+      startWhenVisible();
     }, { threshold: .5 });
     observer.observe(iframe);
+    document.addEventListener('visibilitychange', startWhenVisible);
     const timeout = window.setTimeout(() => report('blocked'), 12000);
     try {
       player.current = new api.Player(iframe, { events: {
@@ -94,11 +95,12 @@ export function YouTubeMusic({ api, playback, volume, send }: {
           setReady(true);
           readyPlayer = target;
           target.setVolume(Math.round(latestVolume.current * 100));
-          if (inView) target.playVideo();
+          startWhenVisible();
         },
         onStateChange({ target, data }) {
           const phase = reportStates[data];
-          if (phase && (phase !== 'paused' || inView)) report(phase, target);
+          if (phase === 'playing') startRequested = true;
+          if (phase) report(phase, target);
         },
         onError({ target, data }) { clearTimeout(timeout); report(data === 153 ? 'blocked' : 'failed', target, data); },
         onAutoplayBlocked({ target }) { report('blocked', target); },
@@ -108,6 +110,7 @@ export function YouTubeMusic({ api, playback, volume, send }: {
       disposed = true;
       clearTimeout(timeout);
       observer.disconnect();
+      document.removeEventListener('visibilitychange', startWhenVisible);
       player.current?.destroy();
       player.current = null;
       container.replaceChildren();
